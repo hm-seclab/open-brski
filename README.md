@@ -1,8 +1,8 @@
 <img src="openbrski-logo.png" width="380" alt="Open BRSKI Logo; A Lock Icon with multiple connecting lines extending from each vertical plane">
 
-### cBRSKI-PRM Example Implementation
+### BRSKI-PRM / cBRSKI-PRM Example Implementation
 
-This repository is intented to hold a BRSKI/[RFC 8995](https://datatracker.ietf.org/doc/rfc8995/) and [BRSKI-PRM](https://datatracker.ietf.org/doc/draft-ietf-anima-brski-prm/) example implementation.
+This repository is intented to hold a BRSKI/[RFC 8995](https://datatracker.ietf.org/doc/rfc8995/) and [BRSKI-PRM](https://datatracker.ietf.org/doc/draft-ietf-anima-brski-prm/) example implementation. It also offers a fusion of BRSKI-PRM and cBRSKI/[RFC Candidate](https://www.ietf.org/archive/id/draft-ietf-anima-constrained-voucher-24.html), called cBRSKI-PRM.
 
 BRSKI is a secure zero=touch bootstrapping protocol for new devices. BRSKI-PRM is an extension of BRSKI with the added feature of server-mode pledges which only begin the 
 enrollment process when triggered by an agent. 
