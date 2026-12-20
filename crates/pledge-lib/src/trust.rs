@@ -163,14 +163,27 @@ pub fn certifies_key(cert: &Certificate, pkcs8_private_key: &[u8]) -> Result<boo
     Ok(public_key(cert)? == own)
 }
 
+/// A domain has a handful of CA certificates; more only cost the pledge signature checks.
+const MAX_CA_BAG: usize = 16;
+
 /// Checks a bag of CA certificates from an EST cacerts response (RFC 7030 section 4.1.3) against
 /// the pinned domain certificate and returns the certificates to install as trust anchors.
 ///
-/// Every certificate must be a CA and be linked to the pinned certificate by signatures, through
-/// other certificates of the bag: issued below it (intermediate CAs) or above it (the CA that
-/// issued a pinned registrar or sub-CA certificate). A CA that is not linked, such as a foreign
-/// self-signed root, is rejected, and with it the whole bag.
-pub fn verify_ca_bag(pinned: &Certificate, bag: &[Vec<u8>]) -> Result<Vec<Certificate>> {
+/// Every certificate must be a CA and be issued below the pinned certificate, through other
+/// certificates of the bag (intermediate CAs). A CA that is not, such as a foreign self-signed
+/// root, is rejected, and with it the whole bag.
+///
+/// `with_issuers` also admits the CAs above the pinned certificate. Signatures can not prove
+/// that link: for a given signature a matching public key can be computed, so anyone could
+/// present an "issuer" of the pinned certificate. Set it only if the pinned certificate itself
+/// signed the bag, as a registrar certificate the MASA pinned does: then its key vouches for its
+/// own CAs.
+pub fn verify_ca_bag(
+    pinned: &Certificate,
+    bag: &[Vec<u8>],
+    with_issuers: bool,
+) -> Result<Vec<Certificate>> {
+    ensure!(bag.len() <= MAX_CA_BAG, "Too many CA certificates");
     let certs = bag.iter().map(parse).collect::<Result<Vec<_>>>()?;
     ensure!(!certs.is_empty(), "Empty CA certificate bag");
     for cert in &certs {
@@ -183,7 +196,8 @@ pub fn verify_ca_bag(pinned: &Certificate, bag: &[Vec<u8>]) -> Result<Vec<Certif
         let before = pending.len();
         pending.retain(|cert| {
             let is_linked = linked.iter().any(|known| {
-                verify_issued_by(cert, known).is_ok() || verify_issued_by(known, cert).is_ok()
+                verify_issued_by(cert, known).is_ok()
+                    || (with_issuers && verify_issued_by(known, cert).is_ok())
             });
             if is_linked {
                 linked.push(cert.clone());

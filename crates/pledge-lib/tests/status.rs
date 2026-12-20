@@ -284,6 +284,91 @@ fn scac_rejects_ca_that_does_not_chain_to_pinned_cert() {
     assert!(matches!(result, Err(ScacError::Forbidden(_))));
 }
 
+fn ca_params(common_name: &str) -> CertificateParams {
+    let mut params = CertificateParams::new(vec![]).unwrap();
+    params
+        .distinguished_name
+        .push(DnType::CommonName, common_name);
+    params.is_ca = IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    params
+}
+
+/// A CA certificate with the subject `common_name` of the self-signed `cert` and a public key under which
+/// `cert`'s signature verifies, although nobody holds its private key: the second point ECDSA
+/// key recovery yields. Issued by `evil`.
+fn forged_issuer(
+    cert: &rcgen::Certificate,
+    common_name: &str,
+    evil: &(rcgen::Certificate, KeyPair),
+) -> rcgen::Certificate {
+    use p256::{
+        ecdsa::{RecoveryId, Signature, VerifyingKey},
+        pkcs8::EncodePublicKey,
+    };
+    use sha2::{Digest, Sha256};
+    use x509_cert::der::{Decode, Encode};
+
+    let parsed = x509_cert::Certificate::from_der(cert.der()).unwrap();
+    let prehash = Sha256::digest(parsed.tbs_certificate().to_der().unwrap());
+    let signature = Signature::from_der(parsed.signature().raw_bytes()).unwrap();
+    let own_key = parsed
+        .tbs_certificate()
+        .subject_public_key_info()
+        .to_der()
+        .unwrap();
+    let forged_key = (0..2)
+        .filter_map(|id| {
+            let id = RecoveryId::from_byte(id).unwrap();
+            VerifyingKey::recover_from_prehash(&prehash, &signature, id).ok()
+        })
+        .map(|key| key.to_public_key_der().unwrap().into_vec())
+        .find(|key| *key != own_key)
+        .unwrap();
+
+    ca_params(common_name)
+        .signed_by(
+            &rcgen::SubjectPublicKeyInfo::from_der(&forged_key).unwrap(),
+            &rcgen::Issuer::from_ca_cert_der(evil.0.der(), &evil.1).unwrap(),
+        )
+        .unwrap()
+}
+
+#[test]
+fn scac_rejects_forged_issuer_of_the_pinned_certificate() {
+    // "The pinned certificate's signature verifies with this CA's key" proves nothing about
+    // that CA: such a key can be computed. It must not link a foreign CA to the pinned domain.
+    let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let root = (ca_params("Domain Root").self_signed(&key).unwrap(), key);
+    let registrar = example_certs::generate_owner_cert("registrar", &root.0, &root.1);
+    let evil = example_certs::generate_certs();
+    let forged = forged_issuer(&root.0, "Domain Root", &evil.registrar_ca);
+    // The honest bag is fine; the forged issuer and its CA are not.
+    scac(&[&root.0], &registrar, &root.0).unwrap();
+    let result = scac(
+        &[&root.0, &forged, &evil.registrar_ca.0],
+        &registrar,
+        &root.0,
+    );
+    assert!(matches!(result, Err(ScacError::Forbidden(_))));
+}
+
+#[test]
+fn scac_rejects_signer_that_is_no_registrar() {
+    // BRSKI-PRM section 7.7: the registrar signs caCerts. The agent's certificate is from the
+    // domain CA too, as is every LDevID, but none of them may replace the trust anchors.
+    let c = example_certs::generate_certs();
+    let result = scac(&[&c.registrar_ca.0], &c.registrar_agent, &c.registrar_ca.0);
+    assert!(matches!(result, Err(ScacError::Forbidden(_))));
+}
+
+#[test]
+fn scac_rejects_oversized_bag() {
+    let c = example_certs::generate_certs();
+    let bag = vec![&c.registrar_ca.0; 17];
+    let result = scac(&bag, &c.registrar, &c.registrar_ca.0);
+    assert!(matches!(result, Err(ScacError::Forbidden(_))));
+}
+
 #[test]
 fn scac_rejects_end_entity_in_bag() {
     let c = example_certs::generate_certs();

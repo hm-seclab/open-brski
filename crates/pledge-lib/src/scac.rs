@@ -60,10 +60,18 @@ pub fn transform_scac(args: TransformScacArgs) -> Result<Vec<X509>, ScacError> {
         .headers()
         .x509_certificate_chain()
         .ok_or_else(|| ScacError::BadRequest(anyhow::anyhow!("caCerts carry no x5c")))?;
-    trust::verify_chain(&pinned, &chain).map_err(ScacError::Forbidden)?;
+    let signer = trust::verify_chain(&pinned, &chain).map_err(ScacError::Forbidden)?;
+    // BRSKI-PRM section 7.7: the registrar signs caCerts. Other certificates of the domain, such
+    // as an LDevID or the agent's, must not replace a pledge's trust anchors.
+    let pinned_signed = signer == pinned;
+    if !pinned_signed && !trust::is_registrar(&signer).map_err(ScacError::Forbidden)? {
+        return Err(ScacError::Forbidden(anyhow::anyhow!(
+            "caCerts are not signed by a registrar"
+        )));
+    }
 
     let bag = decoded.payload().x5bag.clone();
     let raw_bag: Vec<Vec<u8>> = bag.iter().map(|c| c.as_ref().to_vec()).collect();
-    trust::verify_ca_bag(&pinned, &raw_bag).map_err(ScacError::Forbidden)?;
+    trust::verify_ca_bag(&pinned, &raw_bag, pinned_signed).map_err(ScacError::Forbidden)?;
     Ok(bag)
 }
