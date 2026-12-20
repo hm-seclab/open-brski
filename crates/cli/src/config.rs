@@ -14,6 +14,8 @@ use crate::{
     registrar_config::NullableRegistrarConfig, validate::Validate, Command,
 };
 
+// The sections refuse unknown keys. The top level does not: configurations carry the unused
+// `mode = "PRM"` there.
 #[derive(Serialize, Deserialize, Default, Debug)]
 pub struct Config {
     pub registrar: RegistrarConfig,

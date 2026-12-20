@@ -5,6 +5,8 @@ use figment::value::magic::RelativePathBuf;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+// A misspelled key must not silently leave a security option at its default.
+#[serde(deny_unknown_fields)]
 pub struct PledgeConfig {
     /// IP address to listen on. Defaults to loopback; set "0.0.0.0" to serve other hosts.
     #[serde(default = "crate::util::default_bind_address")]

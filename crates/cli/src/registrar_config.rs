@@ -8,6 +8,8 @@ use crate::validate::Validate;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
+// A misspelled key must not silently leave a security option at its default.
+#[serde(deny_unknown_fields)]
 pub struct RegistrarConfig {
     /// IP address to listen on. Defaults to loopback; set "0.0.0.0" to serve other hosts.
     #[serde(default = "crate::util::default_bind_address")]

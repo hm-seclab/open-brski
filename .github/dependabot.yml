@@ -25,3 +25,13 @@ updates:
         update-types: [minor, patch]
     # Security updates come immediately, independent of this schedule.
     open-pull-requests-limit: 10
+  # The fuzz targets are a workspace of their own, with their own Cargo.lock.
+  - package-ecosystem: cargo
+    directory: /fuzz
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      fuzz:
+        patterns: ["*"]

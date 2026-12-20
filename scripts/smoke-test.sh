@@ -46,7 +46,7 @@ run() {
 
   [ "$status" = 200 ] || fail "init returned HTTP $status"
   ! grep -qE 'ERROR|panicked' "$log" || fail "errors in log"
-  for step in 'Issued voucher' 'Created certificate for pledge' 'Verifying enroll_status response'; do
+  for step in 'Issued voucher' 'Issued LDevID' 'Verifying enroll_status response'; do
     grep -q "$step" "$log" || fail "missing step: $step"
   done
   if [ "$discovery" = mdns ]; then

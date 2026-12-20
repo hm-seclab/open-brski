@@ -60,6 +60,22 @@ mod tests {
     }
 
     #[test]
+    fn it_refuses_a_misspelled_key() {
+        figment::Jail::expect_with(|jail| {
+            jail.create_file(
+                "Config.toml",
+                r#"
+                [registrar]
+                masa_ca_certificat = "somewhere.pem"
+            "#,
+            )?;
+            let error = format!("{:?}", get_config().unwrap_err());
+            assert!(error.contains("masa_ca_certificat"), "{error}");
+            Ok(())
+        });
+    }
+
+    #[test]
     fn it_parses_the_complete_config() {
         figment::Jail::expect_with(|jail| {
             jail.create_file(

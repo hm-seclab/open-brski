@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::validate::Validate;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+// A misspelled key must not silently leave a security option at its default.
+#[serde(deny_unknown_fields)]
 pub struct MasaConfig {
     /// IP address to listen on. Defaults to loopback; set "0.0.0.0" to serve other hosts.
     #[serde(default = "crate::util::default_bind_address")]
