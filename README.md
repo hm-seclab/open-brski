@@ -1,5 +1,8 @@
 <img src="openbrski-logo.png" width="380" alt="Open BRSKI Logo; A Lock Icon with multiple connecting lines extending from each vertical plane">
 
+[![CI](https://github.com/hm-seclab/open-brski/actions/workflows/ci.yml/badge.svg)](https://github.com/hm-seclab/open-brski/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/hm-seclab/open-brski/badge)](https://scorecard.dev/viewer/?uri=github.com/hm-seclab/open-brski)
+
 ### BRSKI-PRM / cBRSKI-PRM Example Implementation
 
 An example implementation of BRSKI ([RFC 8995](https://datatracker.ietf.org/doc/rfc8995/)) and
@@ -202,4 +205,4 @@ own.
 
 ### Security
 
-Please report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
+Reporting vulnerabilities, threat model and how open-brski is tested: see [SECURITY.md](SECURITY.md).

@@ -1,10 +1,239 @@
 # Security policy
 
-open-brski is a research prototype and not meant for production use. We still want to hear about
-vulnerabilities, especially in how artifacts and certificates are verified.
+open-brski implements the trust decisions of BRSKI ([RFC 8995](https://datatracker.ietf.org/doc/rfc8995/))
+and BRSKI-PRM ([draft-ietf-anima-brski-prm-23](https://datatracker.ietf.org/doc/draft-ietf-anima-brski-prm/)):
+which voucher a pledge accepts, which pledge a registrar enrolls, which registrar a MASA issues a
+voucher for. A mistake in one of these decisions is a security issue, even in a research
+prototype.
 
-Please report them privately through GitHub: on the repository's **Security** tab, choose
-**Report a vulnerability**. Do not open a public issue.
+## Reporting a vulnerability
 
-We will confirm receipt, agree on a disclosure date with you and credit you in the advisory
-unless you prefer otherwise.
+Please **do not open a public issue.** Report privately through GitHub: **Security → Report a
+vulnerability** in this repository, or directly at
+<https://github.com/hm-seclab/open-brski/security/advisories/new>.
+
+Include the affected commit or release, the component (pledge, registrar-agent, registrar, MASA
+or one of the library crates), the data format (CBOR/COSE or JSON/JWS) and, if you can, the
+artifact or request that triggers the problem.
+
+You will get an answer within 14 days. We follow coordinated disclosure: fixes are developed in a
+private security advisory and published together with it, at a date agreed with you. Reporters are
+credited in the advisory unless they prefer otherwise.
+
+## Supported versions
+
+Only `main` and the latest release receive security fixes.
+
+## Scope
+
+open-brski is a research prototype for experiments and interoperability tests, not for production
+use. Within that, we treat the following as vulnerabilities:
+
+- A component accepts an artifact, certificate, voucher or TLS peer that the
+  [threat model](#threat-model) below says it must reject. Examples: a pledge installs a domain
+  trust anchor from a voucher that its manufacturer's MASA did not sign; the registrar issues an
+  LDevID for a serial number the requester's IDevID does not carry; the MASA issues a voucher for
+  a registrar the pledge was not shown.
+- A crash, hang or resource exhaustion caused by network input: a request body, a signed artifact,
+  a certificate or a TLS handshake.
+- A private key leaks: into a log, a response, an artifact or an error message.
+
+Not vulnerabilities, because they are documented design limits (see
+[Known limitations](README.md#known-limitations) and [Transport security](README.md#transport-security)):
+
+- COSE vouchers carry no registrar countersignature, so a COSE pledge has no proof that the
+  registrar holds the key of the pinned domain.
+- The link between registrar-agent and pledge is plain HTTP, and the registrar-agent's `/init`
+  endpoint is plain HTTP without authentication, meant for loopback only.
+- Peers are pinned by configuration; there is no enrollment of further registrar-agents and no
+  sales integration on the MASA.
+- No revocation checks (vouchers that demand them are refused); pledges check validity periods
+  only when built with the `clock` feature.
+- The MASA URI comes from the configuration, not from the IDevID; there is no mDNS discovery.
+- The test keys in `reference_keys/` and the ones `open-brski test-certs` writes are public test
+  material.
+- Anyone who can read a component's configuration and key files controls that component.
+- An on-path attacker who drops or delays traffic can stop a bootstrap.
+- Code under `experimental/` (ESP32 pledge, Android registrar-agent) is unmaintained and not built
+  by CI.
+
+## Threat model
+
+### Assets
+
+| Key | Held by | Used for |
+|---|---|---|
+| IDevID private key | pledge | signing voucher requests, enroll requests and status; the LDevID certifies the same key |
+| Domain CA key (`ca_key`) | registrar | issuing LDevIDs |
+| Registrar EE key (`registrar_key`) | registrar | TLS towards agent and MASA, signing registrar voucher requests, countersigning JWS vouchers |
+| MASA key (`masa_key`) | MASA | signing vouchers and TLS towards the registrar |
+| Registrar-agent EE key (`ee_key`) | registrar-agent | TLS towards the registrar, signing agent-signed-data |
+| Vendor CA key | manufacturer, not part of any running component | issuing IDevIDs and the MASA certificate |
+
+The MASA does not load the vendor CA key: its configuration holds only the vendor CA *certificate*,
+which it uses to verify IDevIDs. `open-brski test-certs` writes a vendor CA key to
+`reference_keys/` only to create test certificates.
+
+### Actors
+
+- **On-path attacker on the pledge link.** Reads, changes, replays and injects anything between
+  registrar-agent and pledge (HTTP here; Bluetooth LE in the experimental firmware). The pledge
+  trusts nothing on this link that is not signed and anchored as described below.
+- **Malicious registrar-agent.** An agent whose certificate is not the configured one can not
+  connect to the registrar and can not produce agent-signed-data the registrar accepts. Towards
+  the pledge, any agent is an on-path attacker. The configured agent is trusted to decide which
+  pledges to bootstrap: the registrar enrolls every pledge with a genuine IDevID that this agent
+  vouches for.
+- **Foreign registrar or domain.** A registrar of another domain that the agent shows to the
+  pledge, or that tries to take over a pledge with a voucher or LDevID of its own.
+- **Foreign MASA.** A MASA of another manufacturer, or any party signing vouchers with a key that
+  is not certified by the pledge's vendor CA.
+- **Malicious pledge.** A device without a genuine IDevID, or with a genuine IDevID that asks for
+  more than its own enrollment (another serial number, a voucher for another device).
+
+### Connections and what each side trusts
+
+#### Registrar-agent → registrar (TLS 1.3, mutual)
+
+- The agent trusts only `registrar_ca_certificate`, never the system root store
+  (`crates/common/src/tls.rs`).
+- The registrar accepts exactly one client certificate, `reg_agt_ee_cert`, compared byte for byte
+  and only within its validity period. Another certificate from the same CA is refused. At start
+  the registrar checks that `reg_agt_ee_cert` is issued by its domain CA.
+- On top of TLS, the registrar checks each Pledge Voucher Request (PVR), see `check_pvr` in
+  `crates/registrar/src/server/handlers/requestvoucher.rs`:
+  1. The PVR's x5c chain ends in `idevid_ca_certificate` (the manufacturer CA). The PVR's
+     `serial-number` equals the subject serialNumber of that IDevID.
+  2. Its `agent-provided-proximity-registrar-cert` is this registrar's own EE certificate.
+  3. Its `agent-signed-data` verifies with the public key of `reg_agt_ee_cert` (from the
+     configuration, not from the artifact's x5c) and names the same serial number.
+  4. The agent-signed-data's `created-on` lies within the validity of the agent certificate and
+     at most five minutes in the future.
+- For a Pledge Enroll Request (PER) the registrar checks that the PER's x5c chain ends in
+  `idevid_ca_certificate` and that the CSR is signed with the key it asks a certificate for
+  (`crates/registrar/src/server/handlers/requestenroll.rs`). The LDevID is signed by the domain CA,
+  certifies the key from the CSR and carries the serial number from the verified IDevID, not one
+  from the request.
+
+#### Registrar → MASA (TLS 1.3, mutual)
+
+- The registrar trusts only `masa_ca_certificate`. The MASA accepts exactly one client
+  certificate, `registrar_ee_certificate`, byte for byte and within its validity.
+- The registrar signs the Registrar Voucher Request (RVR) with its EE key; the x5c carries its EE
+  certificate and the domain CA certificate. Nonce, serial number and assertion are copied from
+  the verified PVR, which travels along as `prior-signed-voucher-request`.
+- The MASA checks the RVR, see `check_rvr` in `crates/masa/src/server/handlers/requestvoucher.rs`:
+  1. The RVR's signature verifies with the key of its x5c leaf, and that leaf is the certificate
+     the pledge signed as `agent-provided-proximity-registrar-cert` in the PVR. So the MASA only
+     answers the registrar the pledge was shown.
+  2. The prior-signed PVR's x5c chain ends in the vendor CA (`ca_certificate`).
+  3. The serial numbers of RVR, PVR and IDevID subject are equal, and the RVR nonce equals the PVR
+     nonce.
+  4. The last certificate of the RVR's x5c chain must have issued the registrar certificate; it
+     becomes the voucher's `pinned-domain-cert`. If the chain holds only the registrar
+     certificate, that certificate is pinned.
+- The voucher's assertion, serial number and nonce come from the pledge-signed PVR, not from the
+  RVR. The MASA signs it with `masa_key`, x5c carrying the MASA certificate.
+- The registrar does not verify the voucher signature itself; it relies on the TLS connection to
+  the MASA. The pledge is the party that verifies the voucher.
+- For JWS vouchers the registrar adds its own signature (BRSKI-PRM section 7.3.6). For COSE no
+  countersigned format is specified, so the voucher is passed on as the MASA signed it.
+
+#### Registrar-agent → pledge (plain HTTP)
+
+As BRSKI-PRM specifies, there is no TLS on this link. Every artifact the pledge accepts is signed
+and checked against an anchor it already has (`crates/pledge-lib/src/svr.rs`,
+`crates/pledge-lib/src/ser.rs`, `crates/pledge/src/handlers/scac.rs`):
+
+- **Trigger (tPVR).** Unauthenticated. The pledge answers with a PVR that it signs with its
+  IDevID and that contains a fresh 128-bit random nonce and the registrar certificate from the
+  trigger. A forged trigger therefore only produces a PVR naming the registrar the attacker chose;
+  the MASA issues a voucher for that PVR to no other registrar.
+- **Voucher.** The x5c chain of the signature must end in `vendor_ca_certificate`. The voucher must
+  carry a `pinned-domain-cert`, the pledge's serial number and exactly the nonce of the pledge's
+  outstanding request; the nonce is discarded once a voucher is accepted, so a voucher is never
+  accepted twice. A voucher without nonce is refused when the pledge sent one, a voucher that
+  demands revocation checks is refused, and a voucher with `expires-on` needs the `clock` feature.
+  A JWS voucher must in addition carry a valid signature by the registrar certificate from the
+  trigger, and that certificate must chain to the voucher's `pinned-domain-cert`.
+- **LDevID.** Must chain to the accepted voucher's `pinned-domain-cert`, carry the pledge's serial
+  number and certify the pledge's own key.
+- **CA certificates.** The signer's x5c chain must end in the accepted voucher's
+  `pinned-domain-cert`. Before a voucher is accepted, CA certificates are refused.
+
+Certificate chains in `pledge-lib` are checked without OpenSSL and support ECDSA P-256 with
+SHA-256 only (`crates/pledge-lib/src/trust.rs`).
+
+#### Operator → registrar-agent (`/init`, plain HTTP)
+
+No authentication. Every service listens on `127.0.0.1` unless `bind_address` is set; keep the
+registrar-agent there.
+
+### Rule for all signed artifacts
+
+The signature of an artifact is checked with the key from its own x5c header, and that proves
+nothing by itself. The x5c chain is then checked against an anchor from the receiver's
+configuration or from the accepted voucher. Where the receiver already knows the signer's key
+(agent-signed-data on the registrar, the registrar countersignature on the pledge), that key is
+passed to the verifier, which then uses only that key, whatever the x5c header says
+(`crates/signeable-payload/src/jws/josekit.rs`, `crates/signeable-payload/src/cose/cose.rs`).
+
+## Repository security measures
+
+- **Workflows.** Every action is pinned to a commit SHA. Workflows run with read-only `contents`
+  permission by default and without persisted checkout credentials. [zizmor](https://github.com/zizmorcore/zizmor)
+  analyses the workflows on every pull request.
+- **Dependencies.** `cargo deny check` runs in CI on every change and weekly
+  (`.github/workflows/audit.yml`) with the policy in `deny.toml`: every RustSec advisory fails the
+  build, including unmaintained and unsound crates and yanked versions; exceptions are listed in
+  `deny.toml` with a reason. Only permissive licenses are allowed, crates come only from crates.io
+  (no git dependencies) and wildcard version requirements are refused.
+- **Static analysis.** CodeQL (`security-extended` queries) analyses the Rust code and the
+  workflows on every pull request, on `main` and weekly.
+- **OpenSSF Scorecard** runs on every push to `main` and weekly; results are published to
+  [scorecard.dev](https://scorecard.dev/viewer/?uri=github.com/hm-seclab/open-brski).
+- **Dependabot** opens weekly update pull requests for crates and actions, with a cooldown of 7
+  days after a release. Security updates come immediately.
+- **Review.** `main` accepts changes only through pull requests, and the maintainer reviews every
+  one (`.github/CODEOWNERS`, [GOVERNANCE.md](GOVERNANCE.md)). Changes to verification code must
+  say which key or trust anchor they use and add a test with an artifact that must be rejected
+  ([CONTRIBUTING.md](CONTRIBUTING.md)).
+- **Releases** carry GitHub build provenance and an SBOM attestation. Verify a downloaded artifact
+  with:
+
+  ```sh
+  gh attestation verify <file> --repo hm-seclab/open-brski
+  ```
+
+## How it is tested
+
+- **Rejection tests.** Each trust decision has unit tests with forged inputs that must be refused:
+  - `crates/registrar/src/server/handlers/requestvoucher.rs`: PVR with an IDevID from another CA,
+    mismatching serial number, foreign proximity certificate, agent-signed-data from another
+    agent, for another pledge, or missing.
+  - `crates/masa/src/server/handlers/requestvoucher.rs`: RVR from a registrar the pledge was not
+    shown, a foreign CA on top of the shown registrar, a PVR from a foreign IDevID, a missing PVR,
+    swapped serial number or nonce.
+  - `crates/registrar/src/sign_cert.rs`: the LDevID certifies the CSR's key, is signed by the
+    domain CA and carries the IDevID's serial number.
+  - `crates/pledge-lib/tests/trust.rs`: vouchers from a foreign MASA, for another pledge, for an
+    earlier request or without nonce; JWS vouchers countersigned by another domain or not at all;
+    LDevIDs from another domain, for another key or serial number.
+  - `crates/pledge/src/handlers/scac.rs`: CA certificates before a voucher was accepted.
+  - `crates/signeable-payload/tests/trusted_key.rs`: a trusted key wins over an attacker's x5c, for
+    COSE and JWS; malformed COSE input is an error, not a panic.
+  - `crates/common/src/pki.rs`: chains to a foreign CA, also with that CA shipped as intermediate.
+  - `crates/common/src/tls.rs`: client certificates other than the pinned one, or outside their
+    validity.
+- **End-to-end.** `scripts/smoke-test.sh` starts MASA, registrar, registrar-agent and pledge,
+  bootstraps the pledge once with CBOR/COSE and once with JSON/JWS, and checks that voucher,
+  LDevID and status went through. CI runs it on every change.
+- **Fuzzing.** cargo-fuzz targets for the parsers that take network input live under `fuzz/`;
+  `.github/workflows/fuzz.yml` runs them nightly.
+
+Run the tests locally:
+
+```sh
+cargo test --workspace --all-features
+scripts/smoke-test.sh
+```
