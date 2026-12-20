@@ -129,6 +129,21 @@ Ports default to 3000 (MASA), 3001 (registrar), 3002 (pledge) and 3003 (registra
 service listens on `127.0.0.1` unless its section sets `bind_address`. The pledge's
 `data_format` is `cbor` (COSE) or `json` (JWS); `scripts/smoke-test.sh` runs both.
 
+### Media types and open-brski extensions
+
+Content-Type and Accept are compared by type and subtype, case-insensitively; Accept may list
+several types with weights. Without Accept every endpoint answers in its default type, as
+BRSKI-PRM prescribes for the pledge. The Enroll-Response is a certs-only PKCS#7
+(`application/pkcs7-mime; smime-type=certs-only`), base64-encoded as in EST (RFC 7030 as updated
+by RFC 8951); the pledge also accepts plain DER. At `requestenroll` the registrar takes Accept
+`application/pkcs7-mime` as well as the PER's type, which BRSKI-PRM section 7.4 names.
+
+Two pledge endpoints are not part of BRSKI-PRM: `GET /.well-known/brski/dif` returns the
+pledge's data format (`application/json` or `application/cbor`), and `GET /.well-known/brski/pi`
+the signature formats it uses. If a pledge answers 404 there, the registrar-agent falls back to
+`pledge_data_format` from its `[registrar_agent]` section (`json` by default) and to the
+signature format that goes with it (JWS for JSON, COSE for CBOR).
+
 ### Transport security
 
 | Connection | Protection |

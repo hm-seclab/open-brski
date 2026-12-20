@@ -1,4 +1,4 @@
-use crate::{util::parse_relative_path_buf, validate::Validate};
+use crate::{pledge_config::PledgeDataFormat, util::parse_relative_path_buf, validate::Validate};
 use anyhow::anyhow;
 use clap::Args;
 use figment::value::magic::RelativePathBuf;
@@ -27,10 +27,18 @@ pub struct RegistrarAgentConfig {
     /// The pledge's URL. BRSKI-PRM reaches pledges without TLS; their artifacts are signed.
     #[serde(default = "default_pledge_url")]
     pub pledge_url: String,
+    /// The pledge's format if it cannot tell: pledges without the open-brski extension
+    /// /.well-known/brski/dif answer 404 there. Defaults to "json", the BRSKI-PRM default.
+    #[serde(default = "default_pledge_data_format")]
+    pub pledge_data_format: PledgeDataFormat,
 }
 
 fn default_pledge_url() -> String {
     "http://localhost:3002".to_owned()
+}
+
+fn default_pledge_data_format() -> PledgeDataFormat {
+    PledgeDataFormat::Json
 }
 
 impl Default for RegistrarAgentConfig {
@@ -53,6 +61,7 @@ impl Default for RegistrarAgentConfig {
             ),
             registrar_url: "https://localhost:3001".to_owned(),
             pledge_url: default_pledge_url(),
+            pledge_data_format: default_pledge_data_format(),
         }
     }
 }

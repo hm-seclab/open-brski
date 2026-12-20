@@ -31,11 +31,15 @@ pub trait PledgeCommunicator: Send + Sync + DynClone {
         ctx: PledgeCtx,
     ) -> Result<Vec<u8>, ServerError>;
 
+    /// open-brski extension (/.well-known/brski/dif). `ServerError::NotFound` if the pledge
+    /// does not have it.
     async fn get_data_interchange_format(
         &self,
         pledge: DiscoveredPledge,
     ) -> Result<String, ServerError>;
 
+    /// open-brski extension (/.well-known/brski/pi). `ServerError::NotFound` if the pledge does
+    /// not have it.
     async fn get_pledge_info(
         &self,
         pledge: DiscoveredPledge,
