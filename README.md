@@ -171,6 +171,13 @@ CA and with the serial number from the verified IDevID.
 - The MASA URI is taken from the configuration, not from the IDevID.
 - Pledge discovery over mDNS is not implemented: the agent bootstraps the pledge at `pledge_url`.
 - The servers depend on OpenSSL; `pledge-lib` does not.
+- The registrar keeps the list of accepted pledges in memory. After a restart, a pledge has to
+  request a voucher again before it can enroll or report status.
+- The pledge status query (`qps`) is verified only with the key from its own x5c, and the answer
+  is always the factory-default status. It does not follow the BRSKI-PRM status model yet.
+- Not yet interoperable with other BRSKI-PRM implementations: several binary fields are encoded
+  as integer arrays instead of base64, and the enroll response is a bare certificate instead of a
+  PKCS#7 certs-only message.
 
 ### Repository layout
 

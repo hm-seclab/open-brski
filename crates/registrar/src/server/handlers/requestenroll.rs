@@ -76,6 +76,12 @@ pub async fn handle_requestenroll(
         &per_chain,
     )?;
     let serial = subject_serial_number(&idevid)?;
+    // BRSKI-PRM section 7.4: only a pledge whose PVR was accepted gets a domain certificate.
+    if !state.is_accepted(&serial) {
+        return Err(ServerError::Forbidden(
+            "No accepted voucher request for this pledge".to_string(),
+        ));
+    }
 
     let csr: X509Req = decoded.payload().csr.p10_csr.clone();
 
@@ -107,4 +113,63 @@ pub async fn handle_requestenroll(
     event!(Level::DEBUG, "Response: {:#?}", response);
 
     Ok(res)
+}
+
+#[cfg(test)]
+mod tests {
+    //! GHSA-h9gx-8hf8-6phv: no domain certificate for a pledge without an accepted voucher.
+    use super::*;
+    use crate::server::server::test_support;
+    use brski_prm_artifacts::per::response::PledgeEnrollRequestResponse;
+    use example_certs::OpensslTestCerts;
+    use openssl::{hash::MessageDigest, x509::X509ReqBuilder};
+    use signeable_payload::signeable::{signing_context::BasicSigningContext, unsigned::Unsigned};
+
+    const SERIAL: &str = "00-D0-E5-F2-00-02";
+
+    fn per(certs: &OpensslTestCerts) -> Bytes {
+        let key = &certs.pledge.1;
+        let mut csr = X509ReqBuilder::new().unwrap();
+        csr.set_pubkey(key).unwrap();
+        csr.sign(key, MessageDigest::sha256()).unwrap();
+        let payload = PledgeEnrollRequest::new(csr.build().into());
+        let unsigned: Unsigned<PledgeEnrollRequest> = PledgeEnrollRequestResponse::new(
+            payload,
+            [certs.pledge.0.clone()],
+            PlainTokenType::COSE,
+        )
+        .try_into()
+        .unwrap();
+        let signed = unsigned
+            .into_signeable_boxed(PlainTokenType::COSE.signature_type().get_sv().unwrap())
+            .sign(
+                key.private_key_to_pkcs8().unwrap(),
+                BasicSigningContext::new(),
+            )
+            .unwrap();
+        signed.data().into()
+    }
+
+    fn headers() -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(
+            CONTENT_TYPE,
+            PlainTokenType::COSE.as_content_type().parse().unwrap(),
+        );
+        h.insert(ACCEPT, PKCS7.parse().unwrap());
+        h
+    }
+
+    #[tokio::test]
+    async fn enrolls_only_an_accepted_pledge() {
+        let certs: OpensslTestCerts = example_certs::generate_certs().into();
+        let state = test_support::state(&certs);
+
+        let refused = handle_requestenroll(State(state.clone()), headers(), per(&certs)).await;
+        assert!(matches!(refused, Err(ServerError::Forbidden(_))));
+
+        state.accept(SERIAL.to_string());
+        let enrolled = handle_requestenroll(State(state), headers(), per(&certs)).await;
+        assert!(enrolled.is_ok());
+    }
 }

@@ -83,7 +83,7 @@ which it uses to verify IDevIDs. `open-brski test-certs` writes a vendor CA key 
   connect to the registrar and can not produce agent-signed-data the registrar accepts. Towards
   the pledge, any agent is an on-path attacker. The configured agent is trusted to decide which
   pledges to bootstrap: the registrar enrolls every pledge with a genuine IDevID that this agent
-  vouches for.
+  vouches for and the MASA issued a voucher for.
 - **Foreign registrar or domain.** A registrar of another domain that the agent shows to the
   pledge, or that tries to take over a pledge with a voucher or LDevID of its own.
 - **Foreign MASA.** A MASA of another manufacturer, or any party signing vouchers with a key that
@@ -109,11 +109,16 @@ which it uses to verify IDevIDs. `open-brski test-certs` writes a vendor CA key 
      configuration, not from the artifact's x5c) and names the same serial number.
   4. The agent-signed-data's `created-on` lies within the validity of the agent certificate and
      at most five minutes in the future.
+- After the MASA returned a voucher, the registrar records the pledge's serial number as
+  accepted. The list lives in memory; after a restart a pledge has to request a voucher again.
 - For a Pledge Enroll Request (PER) the registrar checks that the PER's x5c chain ends in
-  `idevid_ca_certificate` and that the CSR is signed with the key it asks a certificate for
+  `idevid_ca_certificate`, that this pledge is accepted (BRSKI-PRM section 7.4), and that the CSR is signed with the key it asks a certificate for
   (`crates/registrar/src/server/handlers/requestenroll.rs`). The LDevID is signed by the domain CA,
   certifies the key from the CSR and carries the serial number from the verified IDevID, not one
   from the request.
+- Voucher status (vStatus) must chain to `idevid_ca_certificate`, enroll status (eStatus) to the
+  domain CA or the IDevID CA, and both must come from an accepted pledge (BRSKI-PRM sections 7.9
+  and 7.10). Otherwise the registrar answers 403.
 
 #### Registrar → MASA (TLS 1.3, mutual)
 
@@ -121,7 +126,8 @@ which it uses to verify IDevIDs. `open-brski test-certs` writes a vendor CA key 
   certificate, `registrar_ee_certificate`, byte for byte and within its validity.
 - The registrar signs the Registrar Voucher Request (RVR) with its EE key; the x5c carries its EE
   certificate and the domain CA certificate. Nonce, serial number and assertion are copied from
-  the verified PVR, which travels along as `prior-signed-voucher-request`.
+  the verified PVR, which travels along as `prior-signed-voucher-request`. `agent-sign-cert`
+  carries the agent certificate and the domain CA.
 - The MASA checks the RVR, see `check_rvr` in `crates/masa/src/server/handlers/requestvoucher.rs`:
   1. The RVR's signature verifies with the key of its x5c leaf, and that leaf is the certificate
      the pledge signed as `agent-provided-proximity-registrar-cert` in the PVR. So the MASA only
@@ -132,8 +138,13 @@ which it uses to verify IDevIDs. `open-brski test-certs` writes a vendor CA key 
   4. The last certificate of the RVR's x5c chain must have issued the registrar certificate; it
      becomes the voucher's `pinned-domain-cert`. If the chain holds only the registrar
      certificate, that certificate is pinned.
-- The voucher's assertion, serial number and nonce come from the pledge-signed PVR, not from the
-  RVR. The MASA signs it with `masa_key`, x5c carrying the MASA certificate.
+  5. The registrar certificate carries the extended key usage id-kp-cmcRA (RFC 8995 section
+     5.5.4).
+  6. Agent proximity (BRSKI-PRM section 7.3.1): the first `agent-sign-cert` chains to the same
+     domain CA, the PVR's `agent-signed-data` verifies with its key, and it names the pledge's
+     serial number.
+- The voucher's serial number and nonce come from the pledge-signed PVR, not from the RVR. Its
+  assertion is `agent-proximity`, set by the MASA after check 6, never copied from a request. The MASA signs it with `masa_key`, x5c carrying the MASA certificate.
 - The registrar does not verify the voucher signature itself; it relies on the TLS connection to
   the MASA. The pledge is the party that verifies the voucher.
 - For JWS vouchers the registrar adds its own signature (BRSKI-PRM section 7.3.6). For COSE no

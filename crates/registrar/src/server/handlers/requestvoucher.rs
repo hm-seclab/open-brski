@@ -95,8 +95,12 @@ pub async fn handle_requestvoucher(
     rvr_vra.details.nonce = pvr_vra.details.nonce;
     rvr_vra.details.assertion = pvr_vra.details.assertion;
     rvr_vra.details.prior_signed_voucher_request = Some(bytes.to_vec());
-    rvr_vra.details.serial_number = pvr_vra.details.serial_number;
-    rvr_vra.details.agent_sign_cert = Some(vec![(state.config.reg_agt_ee_cert.clone().into())]);
+    rvr_vra.details.serial_number = pvr_vra.details.serial_number.clone();
+    // BRSKI-PRM section 7.3.4.1: the agent's certificate followed by its chain.
+    rvr_vra.details.agent_sign_cert = Some(vec![
+        state.config.reg_agt_ee_cert.clone().into(),
+        state.config.ca_certificate.clone().into(),
+    ]);
     // In this implementation, we pin the registrar cert from the PVR
     rvr_vra.details.agent_provided_proximity_registrar_cert =
         pvr_vra.details.agent_provided_proximity_registrar_cert;
@@ -130,6 +134,9 @@ pub async fn handle_requestvoucher(
     event!(Level::INFO, "Sending raw signed RVR to MASA");
     let issued_voucher =
         client::get_voucher_from_masa(&state.config, signed_rvr, &state.client).await?;
+
+    // The MASA vouched for this pledge: it may now enroll.
+    state.accept(pvr_vra.details.serial_number.clone());
 
     let reg_cert_x509: X509 = state.config.registrar_certificate.clone().into();
     let mut headers = HeaderSet::new();
