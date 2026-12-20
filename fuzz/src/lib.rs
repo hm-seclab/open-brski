@@ -14,6 +14,8 @@ pub const VENDOR_CA: &[u8] = include_bytes!("../fixtures/vendor_ca.der");
 pub const MASA: &[u8] = include_bytes!("../fixtures/masa.der");
 pub const REGISTRAR_CA: &[u8] = include_bytes!("../fixtures/registrar_ca.der");
 pub const REGISTRAR: &[u8] = include_bytes!("../fixtures/registrar.der");
+/// The pledge's IDevID, whose AuthorityKeyIdentifier a voucher's idevid-issuer must match.
+pub const PLEDGE: &[u8] = include_bytes!("../fixtures/pledge.der");
 
 /// The MASA's P-256 key as DER SubjectPublicKeyInfo, the form the verifiers take.
 pub static MASA_SPKI: LazyLock<Vec<u8>> = LazyLock::new(|| {

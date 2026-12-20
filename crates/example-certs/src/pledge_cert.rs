@@ -23,6 +23,8 @@ pub fn generate_idevid_cert(
     params.distinguished_name = dn;
     // what
     params.is_ca = rcgen::IsCa::ExplicitNoCa;
+    // The AKI names the vendor CA; registrar and pledge use it as 'idevid-issuer'.
+    params.use_authority_key_identifier_extension = true;
     params.custom_extensions = vec![rcgen::CustomExtension::from_oid_content(
         &[1, 3, 6, 1, 5, 5, 7, 1, 32],
         masa_url.as_bytes().to_vec(),

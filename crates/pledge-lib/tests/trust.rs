@@ -47,6 +47,22 @@ fn voucher_with_nonce(
         nonce: nonce.map(<[u8]>::to_vec),
         ..Default::default()
     };
+    sign_voucher(masa, details)
+}
+
+/// A voucher for the pledge of `c` that carries `idevid_issuer`.
+fn voucher_with_issuer(c: &example_certs::TestCerts, idevid_issuer: Vec<u8>) -> Vec<u8> {
+    let details = VoucherArtifactDetails {
+        serial_number: SERIAL.to_string(),
+        pinned_domain_cert: Some(x509(&c.registrar_ca.0)),
+        nonce: Some(NONCE.to_vec()),
+        idevid_issuer: Some(idevid_issuer),
+        ..Default::default()
+    };
+    sign_voucher(&c.vendor, details)
+}
+
+fn sign_voucher(masa: &(rcgen::Certificate, KeyPair), details: VoucherArtifactDetails) -> Vec<u8> {
     let mut header = HeaderSet::new();
     header.set_algorithm("ES256", true);
     header.set_x509_certificate_chain(&[masa.0.der().to_vec()], true);
@@ -57,26 +73,55 @@ fn voucher_with_nonce(
         .data()
 }
 
-fn svr(raw: Vec<u8>, vendor_ca: &rcgen::Certificate) -> Result<VoucherArtifact, SvrError> {
+fn svr(raw: Vec<u8>, c: &example_certs::TestCerts) -> Result<VoucherArtifact, SvrError> {
     transform_svr(TransformSvrArgs {
         raw_issued_voucher: raw,
         token_type: VoucherTokenType::COSE,
-        vendor_trust_anchor: x509(vendor_ca),
+        vendor_trust_anchor: x509(&c.vendor_ca.0),
         serial_number: SERIAL.to_string(),
         nonce: Some(NONCE.to_vec()),
         registrar_cert: None,
+        idevid_certificate: x509(&c.pledge.0),
     })
 }
 
 #[test]
 fn accepts_voucher_from_own_masa() {
     let c = example_certs::generate_certs();
-    let v = svr(
-        voucher(&c.vendor, SERIAL, &c.registrar_ca.0),
-        &c.vendor_ca.0,
-    )
-    .unwrap();
+    let v = svr(voucher(&c.vendor, SERIAL, &c.registrar_ca.0), &c).unwrap();
     assert_eq!(v.details.serial_number, SERIAL);
+}
+
+#[test]
+fn accepts_voucher_naming_the_pledges_idevid_issuer() {
+    let c = example_certs::generate_certs();
+    let own = trust::idevid_issuer(&trust::parse(c.pledge.0.der()).unwrap()).unwrap();
+    let v = svr(voucher_with_issuer(&c, own.clone()), &c).unwrap();
+    assert_eq!(v.details.idevid_issuer, Some(own));
+}
+
+#[test]
+fn rejects_voucher_naming_another_idevid_issuer() {
+    let c = example_certs::generate_certs();
+    // Same serial number, but an IDevID from another issuing CA.
+    let evil = example_certs::generate_certs();
+    let other = trust::idevid_issuer(&trust::parse(evil.pledge.0.der()).unwrap()).unwrap();
+    assert!(svr(voucher_with_issuer(&c, other), &c).is_err());
+}
+
+#[test]
+fn idevid_issuer_is_the_full_aki_extension() {
+    let c = example_certs::generate_certs();
+    let issuer = trust::idevid_issuer(&trust::parse(c.pledge.0.der()).unwrap()).unwrap();
+    // SEQUENCE { [0] keyIdentifier }, the keyIdentifier being the vendor CA's SKI.
+    let ca = trust::parse(c.vendor_ca.0.der()).unwrap();
+    let (_, ski) = ca
+        .tbs_certificate()
+        .get_extension::<x509_cert::ext::pkix::SubjectKeyIdentifier>()
+        .unwrap()
+        .unwrap();
+    assert_eq!(issuer[0], 0x30);
+    assert!(issuer.ends_with(ski.0.as_bytes()));
 }
 
 #[test]
@@ -84,22 +129,14 @@ fn rejects_voucher_from_foreign_masa() {
     let c = example_certs::generate_certs();
     let evil = example_certs::generate_certs();
     // A complete fake vendor: its own MASA certificate in x5c, pinning the attacker's domain.
-    let err = svr(
-        voucher(&evil.vendor, SERIAL, &evil.registrar_ca.0),
-        &c.vendor_ca.0,
-    )
-    .unwrap_err();
+    let err = svr(voucher(&evil.vendor, SERIAL, &evil.registrar_ca.0), &c).unwrap_err();
     assert_eq!(err.failure, VoucherFailure::Masa);
 }
 
 #[test]
 fn rejects_voucher_for_other_pledge() {
     let c = example_certs::generate_certs();
-    let err = svr(
-        voucher(&c.vendor, "other", &c.registrar_ca.0),
-        &c.vendor_ca.0,
-    )
-    .unwrap_err();
+    let err = svr(voucher(&c.vendor, "other", &c.registrar_ca.0), &c).unwrap_err();
     assert_eq!(err.failure, VoucherFailure::Voucher);
 }
 
@@ -107,14 +144,14 @@ fn rejects_voucher_for_other_pledge() {
 fn rejects_voucher_for_an_earlier_request() {
     let c = example_certs::generate_certs();
     let old = voucher_with_nonce(&c.vendor, SERIAL, &c.registrar_ca.0, Some(b"old-nonce"));
-    assert!(svr(old, &c.vendor_ca.0).is_err());
+    assert!(svr(old, &c).is_err());
 }
 
 #[test]
 fn rejects_nonceless_voucher_when_a_nonce_was_sent() {
     let c = example_certs::generate_certs();
     let nonceless = voucher_with_nonce(&c.vendor, SERIAL, &c.registrar_ca.0, None);
-    assert!(svr(nonceless, &c.vendor_ca.0).is_err());
+    assert!(svr(nonceless, &c).is_err());
 }
 
 /// A JWS voucher signed by `masa` and countersigned by `registrar`, as the registrar sends it.
@@ -154,16 +191,17 @@ fn jws_voucher(
 
 fn jws_svr(
     raw: Vec<u8>,
-    vendor_ca: &rcgen::Certificate,
+    c: &example_certs::TestCerts,
     registrar: &rcgen::Certificate,
 ) -> Result<VoucherArtifact, SvrError> {
     transform_svr(TransformSvrArgs {
         raw_issued_voucher: raw,
         token_type: VoucherTokenType::JWS,
-        vendor_trust_anchor: x509(vendor_ca),
+        vendor_trust_anchor: x509(&c.vendor_ca.0),
         serial_number: SERIAL.to_string(),
         nonce: Some(NONCE.to_vec()),
         registrar_cert: Some(x509(registrar)),
+        idevid_certificate: x509(&c.pledge.0),
     })
 }
 
@@ -171,7 +209,7 @@ fn jws_svr(
 fn accepts_jws_voucher_countersigned_by_pinned_domain() {
     let c = example_certs::generate_certs();
     let raw = jws_voucher(&c.vendor, &c.registrar, &c.registrar_ca.0);
-    jws_svr(raw, &c.vendor_ca.0, &c.registrar.0).unwrap();
+    jws_svr(raw, &c, &c.registrar.0).unwrap();
 }
 
 #[test]
@@ -180,7 +218,7 @@ fn rejects_jws_voucher_countersigned_by_other_domain() {
     let evil = example_certs::generate_certs();
     // The agent hands the pledge a registrar of another domain, which also countersigns.
     let raw = jws_voucher(&c.vendor, &evil.registrar, &c.registrar_ca.0);
-    let err = jws_svr(raw, &c.vendor_ca.0, &evil.registrar.0).unwrap_err();
+    let err = jws_svr(raw, &c, &evil.registrar.0).unwrap_err();
     assert_eq!(err.failure, VoucherFailure::Registrar);
 }
 
@@ -192,7 +230,7 @@ fn rejects_jws_voucher_without_registrar_signature() {
     let mut jws: serde_json::Value = serde_json::from_slice(&raw).unwrap();
     jws["signatures"].as_array_mut().unwrap().truncate(1);
     let raw = serde_json::to_vec(&jws).unwrap();
-    assert!(jws_svr(raw, &c.vendor_ca.0, &c.registrar.0).is_err());
+    assert!(jws_svr(raw, &c, &c.registrar.0).is_err());
 }
 
 /// An LDevID for `key` with `serial`, issued by `ca`.

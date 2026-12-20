@@ -27,7 +27,7 @@ use tracing::{event, info, Level};
 
 use crate::{client, parsed_config::ParsedConfig, server::server::ServerState};
 use brski_prm_artifacts::ietf_voucher::agent_signed_data::AgentSignedData;
-use common::pki::{public_key_der, subject_serial_number, verify_chain};
+use common::pki::{idevid_issuer, public_key_der, subject_serial_number, verify_chain};
 use signeable_payload::signeable::verifying_context::BasicVeryingContext;
 
 // We don't trust client's to supply just any base64 encoded data, so we parse it.
@@ -88,22 +88,8 @@ pub async fn handle_requestvoucher(
 
     event!(Level::DEBUG, "PVR VoucherRequestArtifact: {:#?}", pvr_vra);
 
-    let mut rvr_vra = VoucherRequestArtifact::default();
-
     event!(Level::INFO, "Building RVR from PVR");
-    rvr_vra.details.created_on = Some(chrono::Utc::now());
-    rvr_vra.details.nonce = pvr_vra.details.nonce;
-    rvr_vra.details.assertion = pvr_vra.details.assertion;
-    rvr_vra.details.prior_signed_voucher_request = Some(bytes.to_vec());
-    rvr_vra.details.serial_number = pvr_vra.details.serial_number.clone();
-    // BRSKI-PRM section 7.3.4.1: the agent's certificate followed by its chain.
-    rvr_vra.details.agent_sign_cert = Some(vec![
-        state.config.reg_agt_ee_cert.clone().into(),
-        state.config.ca_certificate.clone().into(),
-    ]);
-    // In this implementation, we pin the registrar cert from the PVR
-    rvr_vra.details.agent_provided_proximity_registrar_cert =
-        pvr_vra.details.agent_provided_proximity_registrar_cert;
+    let rvr_vra = build_rvr(&state.config, &pvr_vra, bytes.to_vec(), &pvr_chain)?;
 
     let requested_token_type =
         VoucherTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
@@ -173,6 +159,36 @@ pub async fn handle_requestvoucher(
     Ok(issued_voucher)
 }
 
+/// The RVR for a checked PVR (BRSKI-PRM section 7.3.4.1). `raw_pvr` is the PVR as received and
+/// `pvr_chain` its x5c chain, the IDevID first.
+pub(crate) fn build_rvr(
+    config: &ParsedConfig,
+    pvr: &VoucherRequest,
+    raw_pvr: Vec<u8>,
+    pvr_chain: &[Vec<u8>],
+) -> Result<VoucherRequestArtifact, ServerError> {
+    let idevid = pvr_chain
+        .first()
+        .ok_or_else(|| ServerError::Forbidden("PVR carries no IDevID".to_string()))?;
+    let mut rvr_vra = VoucherRequestArtifact::default();
+    rvr_vra.details.created_on = Some(chrono::Utc::now());
+    rvr_vra.details.nonce = pvr.details.nonce.clone();
+    rvr_vra.details.assertion = pvr.details.assertion.clone();
+    rvr_vra.details.prior_signed_voucher_request = Some(raw_pvr);
+    rvr_vra.details.serial_number = pvr.details.serial_number.clone();
+    // rfc8366bis section 6.1: MUST be included, taken from the pledge's IDevID.
+    rvr_vra.details.idevid_issuer = Some(idevid_issuer(idevid)?);
+    // BRSKI-PRM section 7.3.4.1: the agent's certificate followed by its chain.
+    rvr_vra.details.agent_sign_cert = Some(vec![
+        config.reg_agt_ee_cert.clone().into(),
+        config.ca_certificate.clone().into(),
+    ]);
+    // In this implementation, we pin the registrar cert from the PVR
+    rvr_vra.details.agent_provided_proximity_registrar_cert =
+        pvr.details.agent_provided_proximity_registrar_cert.clone();
+    Ok(rvr_vra)
+}
+
 /// The registrar's checks on a Pledge Voucher Request (RFC 8995 section 5.5, BRSKI-PRM).
 /// Every key used here comes from the registrar's configuration, never from the PVR itself.
 pub(crate) fn check_pvr(
@@ -220,9 +236,8 @@ pub(crate) fn check_pvr(
         .into_verifyable_boxed(asd_verifier)
         .verify(Some(ctx))
         .map_err(|e| {
-            forbidden(&format!(
-                "agent-signed-data is not signed by the registrar-agent: {e}"
-            ))
+            event!(Level::INFO, "agent-signed-data does not verify: {e}");
+            forbidden("agent-signed-data is not signed by the registrar-agent")
         })?;
     let asd = asd.payload();
     if asd.data.serial_number != pvr.details.serial_number {
@@ -375,5 +390,32 @@ mod tests {
         let mut p = pvr(&s);
         p.details.agent_signed_data = None;
         assert!(check(&s, &p, &s.certs.pledge.0).is_err());
+    }
+
+    #[test]
+    fn rvr_carries_the_idevid_issuer() {
+        let s = setup();
+        let idevid = s.certs.pledge.0.to_der().unwrap();
+        let rvr = build_rvr(
+            &s.config,
+            &pvr(&s),
+            b"pvr".to_vec(),
+            std::slice::from_ref(&idevid),
+        )
+        .unwrap();
+        let issuer = rvr.details.idevid_issuer.unwrap();
+        assert_eq!(issuer, idevid_issuer(&idevid).unwrap());
+        // The full AKI extnValue: SEQUENCE { [0] keyIdentifier = vendor CA SKI }.
+        let ski = s
+            .certs
+            .vendor_ca
+            .0
+            .subject_key_id()
+            .unwrap()
+            .as_slice()
+            .to_vec();
+        assert_eq!(issuer[0], 0x30);
+        assert!(issuer.ends_with(&ski));
+        assert_eq!(rvr.details.serial_number, SERIAL);
     }
 }

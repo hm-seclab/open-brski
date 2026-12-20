@@ -43,6 +43,7 @@ ring = { version = "0.17", features = ["less-safe-getrandom-espidf"]  }
 x509-cert = { version = "0.3", features = ["builder"]}
 p256 = { version = "0.14" }
 sha2 = { version = "0.11", features = ["oid"] }
+sha1 = { version = "0.11", default-features = false }
 ecdsa = { version = "0.17", features = ["digest", "pem"] }
 ciborium = { version = "0.2.2" }
 rand = "0.10"

@@ -18,6 +18,8 @@ x509-cert.workspace = true
 p256.workspace = true
 ecdsa.workspace = true
 sha2.workspace = true
+# Only for the rfc8366bis idevid-issuer fallback of an IDevID without AKI.
+sha1.workspace = true
 tracing.workspace = true
 anyhow.workspace = true
 signeable-payload.workspace = true

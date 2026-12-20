@@ -100,6 +100,7 @@ async fn accept_voucher(
         serial_number: config.config.idev_id,
         nonce: Some(nonce.clone()),
         registrar_cert,
+        idevid_certificate: config.idevid_certificate.clone().into(),
     };
 
     let voucher = match pledge_lib::svr::transform_svr(args) {

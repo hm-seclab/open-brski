@@ -37,12 +37,20 @@ fn main() {
     write("fixtures", "masa.der", c.vendor.0.der());
     write("fixtures", "registrar_ca.der", c.registrar_ca.0.der());
     write("fixtures", "registrar.der", c.registrar.0.der());
+    write("fixtures", "pledge.der", c.pledge.0.der());
 
     let voucher = VoucherArtifact {
         details: VoucherArtifactDetails {
             serial_number: SERIAL.to_string(),
             pinned_domain_cert: Some(X509::try_from(c.registrar_ca.0.der().to_vec()).unwrap()),
             nonce: Some(NONCE.to_vec()),
+            // So the seeds reach the pledge's idevid-issuer comparison.
+            idevid_issuer: Some(
+                pledge_lib::trust::idevid_issuer(
+                    &pledge_lib::trust::parse(c.pledge.0.der()).unwrap(),
+                )
+                .unwrap(),
+            ),
             ..Default::default()
         },
     };
@@ -82,6 +90,7 @@ fn main() {
             serial_number: SERIAL.to_string(),
             nonce: Some(NONCE.to_vec()),
             registrar_cert: Some(X509::try_from(c.registrar.0.der().to_vec()).unwrap()),
+            idevid_certificate: X509::try_from(c.pledge.0.der().to_vec()).unwrap(),
         })
         .unwrap();
     }

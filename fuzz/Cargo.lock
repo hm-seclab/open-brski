@@ -1754,6 +1754,7 @@ dependencies = [
  "p256",
  "rand",
  "serde_json",
+ "sha1",
  "sha2",
  "signeable-payload",
  "tracing",

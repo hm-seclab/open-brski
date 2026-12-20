@@ -21,7 +21,8 @@ use tracing::{event, Level};
 use crate::{parsed_config::ParsedConfig, server::server::ServerState};
 use brski_prm_artifacts::ietf_voucher::{agent_signed_data::AgentSignedData, assertion::Assertion};
 use common::pki::{
-    has_extended_key_usage, public_key_der, subject_serial_number, verify_chain, ID_KP_CMC_RA,
+    has_extended_key_usage, idevid_issuer, public_key_der, subject_serial_number, verify_chain,
+    ID_KP_CMC_RA,
 };
 use signeable_payload::signeable::verifying_context::BasicVeryingContext;
 
@@ -145,6 +146,18 @@ pub(crate) fn check_rvr(
     }
     if rvr.details.nonce != pvr.details.nonce {
         return Err(forbidden("RVR nonce differs from the PVR nonce"));
+    }
+    // rfc8366bis section 6.1: the RVR MUST carry the IDevID's idevid-issuer, and it must be
+    // that of the IDevID that signed the PVR.
+    let idevid_der = pvr_chain
+        .first()
+        .ok_or_else(|| forbidden("PVR carries an empty certificate chain"))?;
+    match &rvr.details.idevid_issuer {
+        None => return Err(forbidden("RVR has no idevid-issuer")),
+        Some(issuer) if *issuer != idevid_issuer(idevid_der)? => {
+            return Err(forbidden("RVR idevid-issuer does not match the IDevID"))
+        }
+        Some(_) => {}
     }
 
     // 3. Proximity: the registrar that signed the RVR is the one the pledge was shown.
@@ -301,11 +314,33 @@ mod tests {
 
     fn rvr_with_agent(pvr: Vec<u8>, agent: &X509) -> VoucherRequest {
         let mut details = VoucherRequestArtifactDetails::default();
+        details.idevid_issuer = Some(pvr_idevid_issuer(&pvr));
         details.agent_sign_cert = Some(vec![agent.clone().into()]);
         details.serial_number = SERIAL.to_string();
         details.nonce = Some(b"42".to_vec());
         details.prior_signed_voucher_request = Some(pvr);
         VoucherRequest { details }
+    }
+
+    /// The idevid-issuer of the IDevID that signed `pvr`, as the registrar computes it.
+    fn pvr_idevid_issuer(pvr: &[u8]) -> Vec<u8> {
+        let verified = RawSigned::<VoucherRequest>::new(pvr.to_vec())
+            .into_verifyable_boxed(COSE.signature_type().get_sv().unwrap())
+            .verify(None)
+            .unwrap();
+        let chain = verified.headers().x509_certificate_chain().unwrap();
+        idevid_issuer(&chain[0]).unwrap()
+    }
+
+    #[test]
+    fn rejects_missing_or_foreign_idevid_issuer() {
+        let s = setup();
+        let mut r = rvr(&s, signed_pvr(&s, &s.certs.pledge));
+        r.details.idevid_issuer = None;
+        assert!(check(&s, &r, &s.certs.registrar.0).is_err());
+        r.details.idevid_issuer =
+            Some(idevid_issuer(&s.attacker.pledge.0.to_der().unwrap()).unwrap());
+        assert!(check(&s, &r, &s.certs.registrar.0).is_err());
     }
 
     /// Checks `rvr` as signed by `registrar` with the chain `[registrar, ca]`.

@@ -83,6 +83,37 @@ pub fn public_key_der(cert: &X509Ref) -> Result<Vec<u8>, ServerError> {
     Ok(cert.public_key()?.public_key_to_der()?)
 }
 
+/// The 'idevid-issuer' value for a pledge's IDevID (rfc8366bis sections 6.1 and 6.3): the full
+/// DER AuthorityKeyIdentifier extnValue, or, without one, an AuthorityKeyIdentifier whose
+/// keyIdentifier is the SHA-1 of the IDevID's public key (RFC 5280 section 4.2.1.2, method 1).
+pub fn idevid_issuer(idevid_der: &[u8]) -> Result<Vec<u8>, ServerError> {
+    use x509_cert::{
+        der::{asn1::ObjectIdentifier, Decode},
+        Certificate,
+    };
+    const AUTHORITY_KEY_IDENTIFIER: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.35");
+    let cert =
+        Certificate::from_der(idevid_der).map_err(|_| forbidden("Can not parse certificate"))?;
+    let tbs = cert.tbs_certificate();
+    if let Some(aki) = tbs
+        .extensions()
+        .into_iter()
+        .flatten()
+        .find(|e| e.extn_id == AUTHORITY_KEY_IDENTIFIER)
+    {
+        return Ok(aki.extn_value.as_bytes().to_vec());
+    }
+    let key = tbs
+        .subject_public_key_info()
+        .subject_public_key
+        .as_bytes()
+        .ok_or_else(|| forbidden("Malformed public key"))?;
+    // SEQUENCE { [0] IMPLICIT OCTET STRING (20 bytes) }
+    let mut aki = vec![0x30, 0x16, 0x80, 0x14];
+    aki.extend_from_slice(&openssl::sha::sha1(key));
+    Ok(aki)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,5 +187,27 @@ mod tests {
         let (other, _) = cert("other", Some((&ca, &ca_key)));
         assert!(verify_chain(std::slice::from_ref(&ee), &[ee.to_der().unwrap()]).is_ok());
         assert!(verify_chain(&[ee], &[other.to_der().unwrap()]).is_err());
+    }
+
+    #[test]
+    fn idevid_issuer_is_the_aki_extn_value_or_the_sha1_fallback() {
+        let certs = example_certs::generate_certs();
+        let aki = idevid_issuer(certs.pledge.0.der()).unwrap();
+        // A DER SEQUENCE holding the keyIdentifier [0], which is the vendor CA's SKI.
+        let ski = X509::from_der(certs.vendor_ca.0.der())
+            .unwrap()
+            .subject_key_id()
+            .unwrap()
+            .as_slice()
+            .to_vec();
+        assert_eq!(aki[0], 0x30);
+        assert!(aki.ends_with(&ski));
+
+        // The self-made test certificates carry no AKI.
+        let (ca, ca_key) = cert("ca", None);
+        let (ee, _) = cert("ee", Some((&ca, &ca_key)));
+        let fallback = idevid_issuer(&ee.to_der().unwrap()).unwrap();
+        assert_eq!(fallback.len(), 24);
+        assert_eq!(&fallback[..4], &[0x30, 0x16, 0x80, 0x14]);
     }
 }

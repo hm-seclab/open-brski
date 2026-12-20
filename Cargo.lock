@@ -2033,6 +2033,7 @@ dependencies = [
  "rand",
  "rcgen",
  "serde_json",
+ "sha1",
  "sha2",
  "signeable-payload",
  "tracing",

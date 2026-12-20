@@ -2,7 +2,7 @@
 
 use brski_prm_artifacts::{ietf_voucher::pki::X509, token_type::VoucherTokenType};
 use libfuzzer_sys::fuzz_target;
-use open_brski_fuzz::{NONCE, REGISTRAR, SERIAL, VENDOR_CA};
+use open_brski_fuzz::{NONCE, PLEDGE, REGISTRAR, SERIAL, VENDOR_CA};
 use pledge_lib::svr::{transform_svr, TransformSvrArgs};
 
 // The pledge's whole voucher check. The first byte picks the format, so one corpus covers both.
@@ -22,5 +22,6 @@ fuzz_target!(|data: &[u8]| {
         serial_number: SERIAL.to_string(),
         nonce: Some(NONCE.to_vec()),
         registrar_cert: Some(X509::try_from(REGISTRAR.to_vec()).unwrap()),
+        idevid_certificate: X509::try_from(PLEDGE.to_vec()).unwrap(),
     });
 });
