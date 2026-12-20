@@ -16,7 +16,9 @@ use pledge_lib::{
     trust,
 };
 use rcgen::{CertificateParams, DnType, KeyPair};
-use signeable_payload::{header::HeaderSet, BasicSigningContext, Unsigned};
+use signeable_payload::{
+    header::HeaderSet, raw_signed::RawSigned, BasicSigningContext, SignatureType, Unsigned,
+};
 
 const SERIAL: &str = "00-D0-E5-F2-00-02";
 const NONCE: &[u8] = b"current-request-nonce";
@@ -63,6 +65,7 @@ fn svr(raw: Vec<u8>, vendor_ca: &rcgen::Certificate) -> anyhow::Result<VoucherAr
         vendor_trust_anchor: x509(vendor_ca),
         serial_number: SERIAL.to_string(),
         nonce: Some(NONCE.to_vec()),
+        registrar_cert: None,
     })
 }
 
@@ -111,6 +114,83 @@ fn rejects_nonceless_voucher_when_a_nonce_was_sent() {
     let c = example_certs::generate_certs();
     let nonceless = voucher_with_nonce(&c.vendor, SERIAL, &c.registrar_ca.0, None);
     assert!(svr(nonceless, &c.vendor_ca.0).is_err());
+}
+
+/// A JWS voucher signed by `masa` and countersigned by `registrar`, as the registrar sends it.
+fn jws_voucher(
+    masa: &(rcgen::Certificate, KeyPair),
+    registrar: &(rcgen::Certificate, KeyPair),
+    domain: &rcgen::Certificate,
+) -> Vec<u8> {
+    let details = VoucherArtifactDetails {
+        serial_number: SERIAL.to_string(),
+        pinned_domain_cert: Some(x509(domain)),
+        nonce: Some(NONCE.to_vec()),
+        ..Default::default()
+    };
+    let mut header = HeaderSet::new();
+    header.set_algorithm("ES256", true);
+    header.set_x509_certificate_chain(&[masa.0.der().to_vec()], true);
+    let masa_signed = Unsigned::new(VoucherArtifact { details }, header)
+        .into_signeable_boxed(SignatureType::JWS.get_sv().unwrap())
+        .sign(masa.1.serialize_der(), BasicSigningContext::new())
+        .unwrap()
+        .data();
+
+    let mut header = HeaderSet::new();
+    header.set_algorithm("ES256", true);
+    header.set_x509_certificate_chain(&[registrar.0.der().to_vec()], true);
+    RawSigned::<VoucherArtifact>::new(masa_signed)
+        .add_signature_boxed(
+            header,
+            registrar.1.serialize_der(),
+            SignatureType::JWS.get_sigadder().unwrap(),
+            BasicSigningContext::new(),
+        )
+        .unwrap()
+        .data()
+}
+
+fn jws_svr(
+    raw: Vec<u8>,
+    vendor_ca: &rcgen::Certificate,
+    registrar: &rcgen::Certificate,
+) -> anyhow::Result<VoucherArtifact> {
+    transform_svr(TransformSvrArgs {
+        raw_issued_voucher: raw,
+        token_type: VoucherTokenType::JWS,
+        vendor_trust_anchor: x509(vendor_ca),
+        serial_number: SERIAL.to_string(),
+        nonce: Some(NONCE.to_vec()),
+        registrar_cert: Some(x509(registrar)),
+    })
+}
+
+#[test]
+fn accepts_jws_voucher_countersigned_by_pinned_domain() {
+    let c = example_certs::generate_certs();
+    let raw = jws_voucher(&c.vendor, &c.registrar, &c.registrar_ca.0);
+    jws_svr(raw, &c.vendor_ca.0, &c.registrar.0).unwrap();
+}
+
+#[test]
+fn rejects_jws_voucher_countersigned_by_other_domain() {
+    let c = example_certs::generate_certs();
+    let evil = example_certs::generate_certs();
+    // The agent hands the pledge a registrar of another domain, which also countersigns.
+    let raw = jws_voucher(&c.vendor, &evil.registrar, &c.registrar_ca.0);
+    assert!(jws_svr(raw, &c.vendor_ca.0, &evil.registrar.0).is_err());
+}
+
+#[test]
+fn rejects_jws_voucher_without_registrar_signature() {
+    let c = example_certs::generate_certs();
+    let raw = jws_voucher(&c.vendor, &c.registrar, &c.registrar_ca.0);
+    // Drop the registrar's entry from the signatures array.
+    let mut jws: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    jws["signatures"].as_array_mut().unwrap().truncate(1);
+    let raw = serde_json::to_vec(&jws).unwrap();
+    assert!(jws_svr(raw, &c.vendor_ca.0, &c.registrar.0).is_err());
 }
 
 /// An LDevID for `key` with `serial`, issued by `ca`.

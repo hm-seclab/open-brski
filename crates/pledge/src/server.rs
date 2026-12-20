@@ -22,6 +22,8 @@ pub struct State {
     pub trust_anchor: Option<X509>,
     /// The nonce of the last voucher request, until a voucher with it was accepted.
     pub pending_nonce: Option<Vec<u8>>,
+    /// The registrar certificate from the last PVR trigger; it must have signed the voucher.
+    pub pending_registrar_cert: Option<X509>,
 }
 
 impl Debug for State {
@@ -42,6 +44,7 @@ pub async fn get_app(config: &ParsedConfig) -> anyhow::Result<Router<()>, AppErr
         ldevid_cert: None,
         trust_anchor: None,
         pending_nonce: None,
+        pending_registrar_cert: None,
     };
 
     let server_state = Arc::new(RwLock::new(state));

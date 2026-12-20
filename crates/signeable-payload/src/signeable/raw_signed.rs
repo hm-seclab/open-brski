@@ -64,6 +64,11 @@ impl<T> RawSigned<T> {
         self.data.clone()
     }
 
+    /// Passes the data on unchanged; `header` only describes it (e.g. its content type).
+    pub fn into_signed(self, header: HeaderSet) -> Signed<T> {
+        Signed::new(self.data, header)
+    }
+
     pub fn add_signature(
         &self,
         header: HeaderSet,

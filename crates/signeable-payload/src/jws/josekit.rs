@@ -106,6 +106,24 @@ impl JoseSignerVerifyer {
             // A key from the caller's trust store always wins over the x5c header, which is
             // attacker-controlled. Without one, the caller must validate the returned x5c chain.
             if let Some(ref pub_key) = trusted_key {
+                // A voucher can carry several signatures (MASA and registrar). Skip those whose
+                // x5c names a different key, so the caller's key is checked against its own.
+                if let Some(leaf) = header
+                    .x509_certificate_chain()
+                    .and_then(|c| c.first().cloned())
+                {
+                    let leaf_key = openssl::x509::X509::from_der(&leaf)
+                        .and_then(|c| c.public_key())
+                        .and_then(|k| k.public_key_to_der())
+                        .map_err(|_| {
+                            josekit::JoseError::InvalidJwsFormat(anyhow::anyhow!(
+                                "Could not parse x509 certificate in header"
+                            ))
+                        })?;
+                    if leaf_key != *pub_key {
+                        return Ok(None);
+                    }
+                }
                 let verifier = self.get_jws_verifier(pub_key, header)?.ok_or(
                     josekit::JoseError::InvalidJwsFormat(anyhow::anyhow!("Unsupported algorithm")),
                 )?;
@@ -209,7 +227,15 @@ impl SignatureAdder for JoseSignerVerifyer {
                 ))
             })?;
 
-        let payload = deserialized_jws.payload.clone();
+        // The JWS carries the payload base64url encoded; sign the payload itself, or the new
+        // signature covers a doubly encoded payload and never verifies.
+        let payload = base64::Engine::decode(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+            &deserialized_jws.payload,
+        )
+        .map_err(|_| {
+            josekit::JoseError::InvalidJwsFormat(anyhow::anyhow!("JWS payload is not base64url"))
+        })?;
 
         let dummy = self.sign_general(payload, header, privkey, ctx)?;
 

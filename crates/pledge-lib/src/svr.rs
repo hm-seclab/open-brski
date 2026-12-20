@@ -3,7 +3,9 @@ use brski_prm_artifacts::{
     status::voucher::status::VoucherStatus,
     token_type::{PlainTokenType, VoucherTokenType},
 };
-use signeable_payload::{BasicSigningContext, RawSigned, Signed, Unsigned};
+use signeable_payload::{
+    verifying_context::BasicVeryingContext, BasicSigningContext, RawSigned, Signed, Unsigned,
+};
 use tracing::{event, Level};
 
 use crate::trust;
@@ -19,11 +21,18 @@ pub struct TransformSvrArgs {
     /// The nonce from the pledge's voucher request; the voucher must carry it. `None` only for
     /// pledges that accept nonceless vouchers, which can be replayed until they expire.
     pub nonce: Option<Vec<u8>>,
+    /// The registrar certificate the agent gave the pledge in the PVR trigger. A JWS voucher must
+    /// carry a signature by it, and it must chain to the voucher's pinned-domain-cert.
+    pub registrar_cert: Option<X509>,
 }
 
 pub fn transform_svr(args: TransformSvrArgs) -> anyhow::Result<VoucherArtifact> {
     let issued_voucher: RawSigned<VoucherArtifact> =
         RawSigned::new(args.raw_issued_voucher.to_vec());
+    let is_jws = matches!(
+        args.token_type.signature_type(),
+        signeable_payload::SignatureType::JWS
+    );
 
     let verifier = args
         .token_type
@@ -48,6 +57,29 @@ pub fn transform_svr(args: TransformSvrArgs) -> anyhow::Result<VoucherArtifact> 
         nonce: args.nonce.as_deref(),
         idevid_isser_kid: None,
     }))?;
+
+    // BRSKI-PRM section 7.6: the registrar's signature proves that the registrar the agent talked
+    // to holds the key of the domain the MASA pinned. Specified for JWS only.
+    if is_jws {
+        let pinned = voucher
+            .details
+            .pinned_domain_cert
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Voucher has no pinned-domain-cert"))?;
+        let registrar_cert = args
+            .registrar_cert
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("No registrar certificate to check the voucher"))?;
+        let registrar =
+            trust::verify_chain(&trust::parse(pinned)?, &[registrar_cert.as_ref().to_vec()])?;
+        let registrar_key = trust::public_key_der(&registrar)?;
+        RawSigned::<VoucherArtifact>::new(args.raw_issued_voucher)
+            .into_verifyable_boxed(args.token_type.signature_type().get_sv()?)
+            .verify(Some(BasicVeryingContext {
+                pub_key: Some(registrar_key),
+            }))
+            .map_err(|e| anyhow::anyhow!("Voucher lacks a valid registrar signature: {e}"))?;
+    }
     Ok(voucher)
 }
 

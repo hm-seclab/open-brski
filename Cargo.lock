@@ -1989,6 +1989,7 @@ dependencies = [
  "p256",
  "rand",
  "rcgen",
+ "serde_json",
  "sha2",
  "signeable-payload",
  "tracing",

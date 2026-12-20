@@ -21,6 +21,9 @@ signeable-payload.workspace = true
 [dev-dependencies]
 example-certs.workspace = true
 rcgen.workspace = true
+serde_json.workspace = true
+# The voucher tests cover both formats.
+signeable-payload = { workspace = true, features = ["jws", "cose"] }
 
 [lints]
 workspace = true

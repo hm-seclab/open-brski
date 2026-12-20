@@ -99,6 +99,12 @@ pub fn subject_serial_number(cert: &Certificate) -> Result<String> {
         .ok_or_else(|| anyhow!("Certificate has no subject serialNumber"))
 }
 
+/// The certificate's SubjectPublicKeyInfo, DER encoded.
+pub fn public_key_der(cert: &Certificate) -> Result<Vec<u8>> {
+    use x509_cert::der::Encode;
+    Ok(cert.tbs_certificate().subject_public_key_info().to_der()?)
+}
+
 /// Whether `cert` certifies the public key that belongs to `pkcs8_private_key`.
 pub fn certifies_key(cert: &Certificate, pkcs8_private_key: &[u8]) -> Result<bool> {
     let secret = p256::SecretKey::from_pkcs8_der(pkcs8_private_key)

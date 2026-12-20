@@ -46,11 +46,12 @@ pub async fn handle_tpvr(
         return Err(ServerError::UnsupportedMediaType);
     }
 
-    let payload = match cloned_state.config.pledge_info.data_interchance_format {
-        DataInterchangeFormat::JSON => serde_json::from_slice(&bytes)?,
-        DataInterchangeFormat::CBOR => ciborium::from_reader(&bytes[..])
-            .map_err(|e| ServerError::InternalError(anyhow::anyhow!(e)))?,
-    };
+    let payload: brski_prm_artifacts::pvr::trigger::VoucherRequestTrigger =
+        match cloned_state.config.pledge_info.data_interchance_format {
+            DataInterchangeFormat::JSON => serde_json::from_slice(&bytes)?,
+            DataInterchangeFormat::CBOR => ciborium::from_reader(&bytes[..])
+                .map_err(|e| ServerError::InternalError(anyhow::anyhow!(e)))?,
+        };
 
     let accept = headers
         .get(ACCEPT)
@@ -79,6 +80,7 @@ pub async fn handle_tpvr(
 
     info!("Building tPVR response");
 
+    let registrar_cert = payload.agent_signed_proximity_cert.clone();
     let args: TransformTpvrArgs = TransformTpvrArgs {
         trigger: payload,
         serial_number: cloned_state.config.config.idev_id.clone(),
@@ -89,7 +91,11 @@ pub async fn handle_tpvr(
     };
 
     let result = transform_tpvr(args).map_err(ServerError::InternalError)?;
-    state.write().await.pending_nonce = Some(result.nonce);
+    {
+        let mut state = state.write().await;
+        state.pending_nonce = Some(result.nonce);
+        state.pending_registrar_cert = Some(registrar_cert);
+    }
     Ok(result.signed_pvr)
 }
 

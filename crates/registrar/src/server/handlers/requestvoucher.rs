@@ -134,14 +134,29 @@ pub async fn handle_requestvoucher(
     headers.set_x509_certificate_chain(&[reg_cert_x509], true);
     headers.set_content_type(accept, false);
 
-    let sig_adder = requested_token_type.signature_type().get_sigadder()?;
-
-    let issued_voucher = issued_voucher.add_signature_boxed(
-        headers,
-        state.config.registrar_key.clone(),
-        sig_adder,
-        BasicSigningContext::new(),
-    )?;
+    // BRSKI-PRM section 7.3.6: the registrar MUST add its signature to the JWS voucher. No
+    // countersigned format is specified for COSE, so a COSE voucher goes out as the MASA signed it.
+    let issued_voucher = if matches!(
+        requested_token_type.signature_type(),
+        signeable_payload::SignatureType::JWS
+    ) {
+        let sig_adder = requested_token_type.signature_type().get_sigadder()?;
+        issued_voucher.add_signature_boxed(
+            headers,
+            state.config.registrar_key.clone(),
+            sig_adder,
+            BasicSigningContext::new(),
+        )?
+    } else {
+        event!(
+            Level::WARN,
+            "COSE voucher is passed on without registrar signature"
+        );
+        // Only the content type is taken from this header set, for the response.
+        let mut response_headers = HeaderSet::new();
+        response_headers.set_content_type(accept, false);
+        issued_voucher.into_signed(response_headers)
+    };
     event!(Level::INFO, "Returning issued voucher");
 
     Ok(issued_voucher)

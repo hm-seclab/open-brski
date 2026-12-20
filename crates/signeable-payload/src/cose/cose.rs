@@ -156,21 +156,13 @@ impl SignatureAdder for CoseSignerVerifyer {
         _privkey: &[u8],
         _ctx: crate::BasicSigningContext,
     ) -> Result<Vec<u8>, crate::error::SigneableError> {
-        Ok(signed_data.to_vec())
+        // BRSKI-PRM specifies the registrar-countersigned voucher only as JWS General
+        // Serialization. Returning the input unchanged would look like success.
+        let _ = signed_data;
+        Err(crate::error::SigneableError::GeneralError(anyhow::anyhow!(
+            "Adding a signature is not specified for COSE vouchers"
+        )))
     }
-    // fn add_signature(
-    //     &self,
-    //     signed_data: &[u8],
-    //     signature: &[u8],
-    // ) -> Result<Vec<u8>, crate::error::SigneableError> {
-    //     let mut sign1 = coset::CoseSign1::from_slice(&signed_data).unwrap();
-
-    //     sign1.signature = Some(signature.to_vec());
-
-    //     let sign1_data = sign1.to_vec().unwrap();
-
-    //     Ok(sign1_data)
-    // }
 }
 
 impl<T: Serialize + DeserializeOwned> MultipleSignerVerifyer<T> for CoseSignerVerifyer {}

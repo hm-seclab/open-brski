@@ -144,8 +144,11 @@ CA and with the serial number from the verified IDevID.
   isolated test network.
 - Endpoints other than voucher and enroll requests (status reports, CA certificates on the
   registrar) do not authenticate the caller.
-- The pledge does not compare the voucher's nonce with the one it sent.
-- Revocation checks are not supported. Validity periods are only checked by servers and by
+- COSE vouchers carry no registrar signature: BRSKI-PRM specifies the countersigned voucher only
+  for JWS. A COSE pledge therefore has no proof that the registrar holds the pinned domain's key.
+- The pledge always announces CBOR/COSE, so the smoke test does not exercise the JWS path; unit
+  tests in `crates/pledge-lib/tests/trust.rs` cover it.
+- Revocation checks are not supported; vouchers that demand them are refused. Validity periods are only checked by servers and by
   pledges built with the `clock` feature.
 - The MASA URI is taken from the configuration, not from the IDevID.
 - Pledge discovery over mDNS is only simulated.
