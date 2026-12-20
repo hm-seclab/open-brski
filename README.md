@@ -191,6 +191,23 @@ registrar-agent that uses the `registrar-agent` crate over FFI. Both were left u
 2024. The firmware does not build against the current `pledge-lib`, which now needs trust
 anchors the firmware does not pass yet; the Flutter app has not been tested since.
 
+### Releases
+
+[Releases](https://github.com/hm-seclab/open-brski/releases) carry the `open-brski` binary for
+Linux (x86_64 and aarch64) as `open-brski-<version>-<target>.tar.gz`, a CycloneDX SBOM per
+archive and `SHA256SUMS`. Each archive has a build provenance and an SBOM attestation, so you
+can check that it was built by this repository's release workflow from the tagged commit:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify open-brski-<version>-x86_64-unknown-linux-gnu.tar.gz -R hm-seclab/open-brski
+gh attestation verify open-brski-<version>-x86_64-unknown-linux-gnu.tar.gz -R hm-seclab/open-brski \
+  --predicate-type https://cyclonedx.org/bom
+```
+
+A release is built by `.github/workflows/release.yml` when a tag `v<version>` matching the
+workspace version is pushed.
+
 ### Development
 
 ```sh
