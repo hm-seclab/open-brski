@@ -22,6 +22,8 @@ axum.workspace = true
 tower-http.workspace = true
 signeable-payload = { workspace = true, features = ["jws", "cose"] }
 openssl.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 [dev-dependencies]
 example-certs = { workspace = true, features = ["openssl"] }
 

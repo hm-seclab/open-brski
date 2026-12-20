@@ -75,3 +75,33 @@ pub async fn get_voucher_from_masa(
 
     Ok(raw_signed_voucher_artifact)
 }
+
+/// RFC 8995 section 5.8: posts the signed RVR, as sent for the voucher, to the MASA's
+/// requestauditlog endpoint and returns the JSON audit-log.
+#[tracing::instrument(target = "Registrar", skip(parsed_config, signed_rvr, client))]
+pub async fn get_audit_log_from_masa(
+    parsed_config: &ParsedConfig,
+    signed_rvr: Vec<u8>,
+    rvr_content_type: &str,
+    client: &Client,
+) -> Result<Vec<u8>, ServerError> {
+    let url = format!(
+        "{}/.well-known/brski/requestauditlog",
+        parsed_config.config.masa_url
+    );
+    event!(Level::INFO, "Requesting audit-log from MASA at {:?}", url);
+    let response = client
+        .post(url)
+        .header(ACCEPT, "application/json")
+        .header(CONTENT_TYPE, rvr_content_type)
+        .body(signed_rvr)
+        .send()
+        .await?;
+    if !response.status().is_success() {
+        return Err(ServerError::BadResponse(format!(
+            "Requesting the audit-log from the MASA failed with Status: {}",
+            response.status()
+        )));
+    }
+    Ok(response.bytes().await?.to_vec())
+}

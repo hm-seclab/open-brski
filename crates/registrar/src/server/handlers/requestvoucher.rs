@@ -25,9 +25,10 @@ use signeable_payload::{
 };
 use tracing::{event, info, Level};
 
+use crate::audit_log::check_audit_log;
 use crate::{client, parsed_config::ParsedConfig, server::server::ServerState};
 use brski_prm_artifacts::ietf_voucher::agent_signed_data::AgentSignedData;
-use common::pki::{idevid_issuer, public_key_der, subject_serial_number, verify_chain};
+use common::pki::{domain_id, idevid_issuer, public_key_der, subject_serial_number, verify_chain};
 use signeable_payload::signeable::verifying_context::BasicVeryingContext;
 
 // We don't trust client's to supply just any base64 encoded data, so we parse it.
@@ -117,9 +118,30 @@ pub async fn handle_requestvoucher(
         signeable_payload::signeable::signing_context::BasicSigningContext::new(),
     )?;
 
+    let rvr_bytes = signed_rvr.data();
+
     event!(Level::INFO, "Sending raw signed RVR to MASA");
     let issued_voucher =
         client::get_voucher_from_masa(&state.config, signed_rvr, &state.client).await?;
+
+    // RFC 8995 section 5.8, BRSKI-PRM section 7.9: the registrar SHOULD fetch the audit-log.
+    // This is done right after the voucher, with the same RVR, so a voucher the MASA did not
+    // log is never forwarded. A MASA without audit-log only leads to a warning.
+    match client::get_audit_log_from_masa(
+        &state.config,
+        rvr_bytes,
+        requested_token_type.as_content_type(),
+        &state.client,
+    )
+    .await
+    {
+        Ok(log) => check_audit_log(
+            &log,
+            &domain_id(&state.config.ca_certificate)?,
+            pvr_vra.details.nonce.as_deref(),
+        )?,
+        Err(e) => event!(Level::WARN, "No MASA audit-log: {e}"),
+    }
 
     // The MASA vouched for this pledge: it may now enroll.
     state.accept(pvr_vra.details.serial_number.clone());

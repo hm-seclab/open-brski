@@ -1702,6 +1702,8 @@ dependencies = [
  "ietf-voucher",
  "openssl",
  "reqwest",
+ "serde",
+ "serde_json",
  "signeable-payload",
  "tokio",
  "tower-http 0.7.1",

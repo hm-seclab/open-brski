@@ -21,8 +21,8 @@ use tracing::{event, Level};
 use crate::{parsed_config::ParsedConfig, server::server::ServerState};
 use brski_prm_artifacts::ietf_voucher::{agent_signed_data::AgentSignedData, assertion::Assertion};
 use common::pki::{
-    has_extended_key_usage, idevid_issuer, public_key_der, subject_serial_number, verify_chain,
-    ID_KP_CMC_RA,
+    domain_id, has_extended_key_usage, idevid_issuer, public_key_der, subject_serial_number,
+    verify_chain, ID_KP_CMC_RA,
 };
 use signeable_payload::signeable::verifying_context::BasicVeryingContext;
 
@@ -68,14 +68,17 @@ pub async fn handle_requestvoucher(
 
     let (pvr, domain_ca) = check_rvr(&state.config, &token_type, &rvr, &rvr_chain)?;
 
+    let domain_id = domain_id(&domain_ca)?;
+    let created_on = chrono::Utc::now();
+
     event!(Level::INFO, "Building voucher");
     // The voucher pins the domain CA that issued the registrar certificate the pledge was
     // shown. The assertion is the MASA's own statement of what it verified, never the PVR's.
     let voucher_details = VoucherArtifactDetails {
         assertion: Some(Assertion::AgentProximity),
-        serial_number: pvr.details.serial_number,
-        nonce: pvr.details.nonce,
-        created_on: Some(chrono::Utc::now()),
+        serial_number: pvr.details.serial_number.clone(),
+        nonce: pvr.details.nonce.clone(),
+        created_on: Some(created_on),
         pinned_domain_cert: Some(domain_ca.into()),
         ..Default::default()
     };
@@ -108,6 +111,15 @@ pub async fn handle_requestvoucher(
 
     event!(Level::INFO, "Signing voucher");
     let signed = signeable_va.sign(state.config.masa_key.clone(), ctx)?;
+
+    // RFC 8995 section 5.6: every issued voucher updates the audit-log.
+    state.audit_log.record(
+        &pvr.details.serial_number,
+        &domain_id,
+        pvr.details.nonce.as_deref(),
+        Assertion::AgentProximity,
+        created_on,
+    );
 
     event!(Level::INFO, "Issued voucher!");
     Ok(signed)
@@ -482,5 +494,80 @@ mod tests {
         let pvr = signed_pvr_with(&s.certs.pledge, agent, &s.certs.registrar_agent.1, SERIAL);
         let r = rvr(&s, pvr);
         assert!(check_with_ca(&s, &r, agent, &s.certs.registrar_ca.0).is_err());
+    }
+
+    fn signed_rvr(s: &Setup) -> Vec<u8> {
+        let mut header = HeaderSet::new();
+        header.set_algorithm("ES256", true);
+        header.set_x509_certificate_chain(
+            &[
+                s.certs.registrar.0.to_der().unwrap(),
+                s.certs.registrar_ca.0.to_der().unwrap(),
+            ],
+            true,
+        );
+        Unsigned::new(rvr(s, signed_pvr(s, &s.certs.pledge)), header)
+            .into_signeable_boxed(COSE.signature_type().get_sv().unwrap())
+            .sign(
+                s.certs.registrar.1.private_key_to_pkcs8().unwrap(),
+                BasicSigningContext::new(),
+            )
+            .unwrap()
+            .data()
+    }
+
+    #[tokio::test]
+    async fn issuing_a_voucher_updates_the_audit_log() {
+        use axum::{
+            http::{header::CONTENT_TYPE, HeaderValue, StatusCode},
+            response::IntoResponse,
+        };
+        let s = setup();
+        let state = ServerState {
+            config: s.config.clone(),
+            audit_log: Default::default(),
+        };
+        let mut headers = HeaderMap::new();
+        let cose = HeaderValue::from_static(VoucherTokenType::COSE.as_content_type());
+        headers.insert(ACCEPT, cose.clone());
+        headers.insert(CONTENT_TYPE, cose);
+        let rvr = Bytes::from(signed_rvr(&s));
+        let auditlog = |state: ServerState, headers: HeaderMap| {
+            let rvr = rvr.clone();
+            async move {
+                super::super::requestauditlog::handle_requestauditlog(State(state), headers, rvr)
+                    .await
+                    .into_response()
+            }
+        };
+
+        // No voucher yet: the MASA knows no log for the device.
+        let r = auditlog(state.clone(), headers.clone()).await;
+        assert_eq!(r.status(), StatusCode::NOT_FOUND);
+
+        handle_requestvoucher(
+            State(state.clone()),
+            headers.clone(),
+            Bytes::from(signed_rvr(&s)),
+        )
+        .await
+        .unwrap();
+
+        let r = auditlog(state.clone(), headers.clone()).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.headers()[CONTENT_TYPE], "application/json");
+        let body = axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap();
+        let log: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(log["version"], 1);
+        let events = log["events"].as_array().unwrap();
+        assert_eq!(events.len(), 1);
+        let domain = domain_id(&s.certs.registrar_ca.0).unwrap();
+        assert_eq!(
+            events[0]["domainID"],
+            openssl::base64::encode_block(&domain)
+        );
+        assert_eq!(events[0]["nonce"], openssl::base64::encode_block(b"42"));
+        assert_eq!(events[0]["assertion"], "agent-proximity");
+        assert!(chrono::DateTime::parse_from_rfc3339(events[0]["date"].as_str().unwrap()).is_ok());
     }
 }

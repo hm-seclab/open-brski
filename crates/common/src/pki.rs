@@ -114,6 +114,16 @@ pub fn idevid_issuer(idevid_der: &[u8]) -> Result<Vec<u8>, ServerError> {
     Ok(aki)
 }
 
+/// The domainID that identifies a domain in the MASA audit-log (RFC 8995 section 5.8.2): the
+/// pinned-domain-cert's SubjectKeyIdentifier, or the SHA-256 SPKI fingerprint (RFC 7469
+/// section 2.4) when it has none.
+pub fn domain_id(pinned_domain_cert: &X509Ref) -> Result<Vec<u8>, ServerError> {
+    if let Some(ski) = pinned_domain_cert.subject_key_id() {
+        return Ok(ski.as_slice().to_vec());
+    }
+    Ok(openssl::sha::sha256(&public_key_der(pinned_domain_cert)?).to_vec())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,5 +219,17 @@ mod tests {
         let fallback = idevid_issuer(&ee.to_der().unwrap()).unwrap();
         assert_eq!(fallback.len(), 24);
         assert_eq!(&fallback[..4], &[0x30, 0x16, 0x80, 0x14]);
+    }
+
+    #[test]
+    fn domain_id_is_ski_or_spki_fingerprint() {
+        let certs = example_certs::generate_certs();
+        let ca = X509::from_der(certs.registrar_ca.0.der()).unwrap();
+        assert_eq!(
+            domain_id(&ca).unwrap(),
+            ca.subject_key_id().unwrap().as_slice()
+        );
+        let (no_ski, _) = cert("ca", None);
+        assert_eq!(domain_id(&no_ski).unwrap().len(), 32);
     }
 }

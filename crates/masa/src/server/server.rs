@@ -1,6 +1,8 @@
 use core::time::Duration;
 
-use crate::parsed_config::ParsedConfig;
+use std::sync::Arc;
+
+use crate::{audit_log::AuditLog, parsed_config::ParsedConfig};
 use axum::Router;
 use common::error::AppError;
 use tower_http::{classify::ServerErrorsFailureClass, trace::TraceLayer};
@@ -11,11 +13,14 @@ use super::handlers::brski_routes;
 #[derive(Clone)]
 pub struct ServerState {
     pub config: ParsedConfig,
+    /// Kept in memory only, see `audit_log`.
+    pub(crate) audit_log: Arc<AuditLog>,
 }
 
 pub async fn get_app(config: &ParsedConfig) -> anyhow::Result<Router<()>, AppError> {
     let state = ServerState {
         config: config.clone(),
+        audit_log: Arc::default(),
     };
 
     let routes = Router::new()
