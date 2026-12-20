@@ -253,14 +253,17 @@ only accepted if it chains to a trust anchor from the receiver's configuration:
 | Registrar | agent-signed-data | the configured agent certificate its `kid` names, itself issued by the registrar CA |
 | Registrar | Proximity registrar certificate in the PVR | `ca_certificate` (registrar CA), with id-kp-cmcRA |
 | MASA | Pledge voucher request inside the RVR | `ca_certificate` (vendor CA) |
-| MASA | Registrar voucher request | signed by a registrar (id-kp-cmcRA) of the domain whose CA issued the proximity certificate the pledge signed; the MASA pins that CA |
+| MASA | Registrar voucher request | signed by a registrar (id-kp-cmcRA) of the domain the pledge was shown: the proximity certificate the pledge signed and the agent certificate must be issued by a CA of the registrar's own chain; the MASA pins the top of that chain |
+| Registrar | Voucher from the MASA | must name the pledge and the nonce of the request and pin a certificate the registrar's own certificate chains to, before the pledge is accepted |
 | Pledge | Voucher (MASA signature) | `vendor_ca_certificate`: the MASA's own CA, not the one that issues IDevIDs |
-| Pledge | Voucher (registrar signature, JWS) | the voucher's pinned-domain-cert, signed by the registrar certificate from the PVR trigger |
-| Pledge | LDevID, CA certificates | the voucher's pinned-domain-cert |
+| Pledge | Voucher (registrar signature, JWS) | the voucher's pinned-domain-cert, signed by a registrar certificate (id-kp-cmcRA) of the domain the PVR trigger showed |
+| Pledge | LDevID | the voucher's pinned-domain-cert or a CA certificate installed from it |
+| Pledge | CA certificates | signed by a registrar (id-kp-cmcRA) under the voucher's pinned-domain-cert, each CA issued below that certificate |
 
 On top, serial numbers, nonces and the agent-signed-data are checked as in RFC 8995 section 5.5
-and BRSKI-PRM. The registrar issues LDevIDs only for the key in the pledge's CSR, signed by its
-CA and with the serial number from the verified IDevID.
+and BRSKI-PRM. The registrar issues LDevIDs only for the key in the pledge's CSR (ECDSA P-256),
+signed by its CA, with the serial number from the verified IDevID and the commonName of the CSR,
+and without subjectAltName or extendedKeyUsage.
 
 ### Known limitations
 

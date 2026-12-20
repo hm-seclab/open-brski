@@ -61,6 +61,15 @@ Not vulnerabilities, because they are documented design limits (see
   material.
 - Anyone who can read a component's configuration and key files controls that component.
 - An on-path attacker who drops or delays traffic can stop a bootstrap.
+- No freshness window: neither registrar nor MASA refuses a voucher request for its age (the
+  specifications name none). A replayed request yields a voucher for a nonce the pledge has
+  used up.
+- The MASA does not tie the TLS client certificate to the signer of the RVR: one pinned
+  registrar can pass on another registrar's complete, signed request.
+- The pledge's mDNS responder joins every interface, also when the pledge is bound to one
+  address; only its own records are limited to that address.
+- The servers limit request size, duration, requests in flight and the time to send a header,
+  but not the number of open connections.
 - Code under `experimental/` (ESP32 pledge, Android registrar-agent) is unmaintained and not built
   by CI.
 
@@ -135,13 +144,17 @@ vouchers, so a CA that issues only the MASA certificate remains the safe setup.
   4. The agent-signed-data's `created-on` lies within the validity of that agent certificate and
      at most five minutes in the future, and the certificate is valid now (BRSKI-PRM section
      7.3: "still valid"), since the TLS peer may be another agent.
-- After the MASA returned a voucher, the registrar records the pledge's serial number as
-  accepted. The list lives in memory; after a restart a pledge has to request a voucher again.
+- After the MASA returned a voucher that passed the registrar's check (see below), the registrar
+  records the pledge's serial number as accepted. The list lives in memory and its entries do
+  not expire; after a restart a pledge has to request a voucher again.
 - For a Pledge Enroll Request (PER) the registrar checks that the PER's x5c chain ends in
   `idevid_ca_certificate`, that this pledge is accepted (BRSKI-PRM section 7.4), and that the CSR is signed with the key it asks a certificate for
   (`crates/registrar/src/server/handlers/requestenroll.rs`). The LDevID is signed by the domain CA,
-  certifies the key from the CSR and carries the serial number from the verified IDevID, not one
-  from the request.
+  certifies the key from the CSR, which must be ECDSA P-256, and carries the serial number from
+  the verified IDevID, not one from the request. Of the CSR's subject only the first commonName
+  is kept; requested extensions are ignored. The LDevID has no subjectAltName and no
+  extendedKeyUsage, so it names no host and is no registrar certificate (no id-kp-cmcRA), and it
+  is never valid longer than the domain CA (`crates/registrar/src/sign_cert.rs`).
 - Voucher status (vStatus) must chain to `idevid_ca_certificate`, enroll status (eStatus) to the
   domain CA or the IDevID CA, and both must come from an accepted pledge (BRSKI-PRM sections 7.9
   and 7.10). Otherwise the registrar answers 403.
@@ -168,34 +181,48 @@ vouchers, so a CA that issues only the MASA certificate remains the safe setup.
   carries the certificate of the agent that signed the agent-signed-data and the domain CA.
 - The MASA checks the RVR, see `check_rvr` in `crates/masa/src/server/handlers/requestvoucher.rs`:
   1. The RVR's signature verifies with the key of its x5c leaf. The certificate the pledge
-     signed as `agent-provided-proximity-registrar-cert` in the PVR chains to the CA the MASA
-     pins (check 4) and carries id-kp-cmcRA, so the MASA only answers a registrar of the domain
-     the pledge was shown (BRSKI-PRM section 7.3.1: "signed by the same domain owner"). If the
-     x5c chain holds only the registrar certificate, that certificate is pinned and must be the
-     one shown.
+     signed as `agent-provided-proximity-registrar-cert` in the PVR is issued by one of the
+     registrar's own CAs (the certificates on the validated path of check 4, above the
+     registrar certificate) and carries id-kp-cmcRA, so the MASA only answers a registrar of
+     the domain the pledge was shown (BRSKI-PRM section 7.3.1: "signed by the same domain
+     owner"). If the x5c chain holds only the registrar certificate, that certificate is pinned
+     and must be the one shown. "Chains to the pinned CA through certificates of the request"
+     is not enough: the domain CA is whatever the requester puts on top of its chain, and it
+     can issue a CA certificate with another domain's name and key under its own root. For the
+     same reason a domain whose registrars come from different issuing CAs must send a chain
+     that contains the CA that issued the certificate the pledge was shown.
   2. The prior-signed PVR's x5c chain ends in the vendor CA (`ca_certificate`).
   3. The serial numbers of RVR, PVR and IDevID subject are equal, the RVR nonce equals the PVR
-     nonce, and the RVR's `idevid-issuer` is that of the IDevID.
+     nonce, the nonce is 8 to 32 bytes long (rfc8366bis), and the RVR's `idevid-issuer` is that
+     of the IDevID.
   4. The last certificate of the RVR's x5c chain must have issued the registrar certificate; it
      becomes the voucher's `pinned-domain-cert`. If the chain holds only the registrar
      certificate, that certificate is pinned.
   5. The registrar certificate carries the extended key usage id-kp-cmcRA (RFC 8995 section
      5.5.4).
-  6. Agent proximity (BRSKI-PRM section 7.3.1): the first `agent-sign-cert` chains to the same
-     domain CA, the PVR's `agent-signed-data` verifies with its key, and it names the pledge's
+  6. Agent proximity (BRSKI-PRM section 7.3.1): the first `agent-sign-cert` is issued by one of
+     the registrar's own CAs (as in check 1; further certificates in `agent-sign-cert` are not
+     used), the PVR's `agent-signed-data` verifies with its key, and it names the pledge's
      serial number.
 - The voucher's serial number and nonce come from the pledge-signed PVR, not from the RVR. Its
   assertion is `agent-proximity`, set by the MASA after check 6, never copied from a request. The MASA signs it with `masa_key`, x5c carrying the MASA certificate.
 - Every issued voucher is added to the MASA's audit-log for the device (RFC 8995 sections 5.6
   and 5.8; in memory only). `/.well-known/brski/requestauditlog` takes the same signed RVR,
   checks it with `check_rvr` and answers the JSON log, or 404 if the device is unknown or the
-  requesting domain never owned it.
+  requesting domain never owned it. The domainID is the pinned certificate's
+  SubjectKeyIdentifier only if that is a hash of its key, else the SHA-256 fingerprint of the
+  key (`common::pki::domain_id`): an identifier a domain could choose freely would let it read
+  another domain's log and write into it. The same voucher request again (same domain and
+  nonce) is recorded once.
 - After the voucher the registrar posts its RVR to `requestauditlog` and forwards the voucher only
   if the log records it (its own domainID and the PVR's nonce,
   `crates/registrar/src/audit_log.rs`). Other domains, nonceless entries and truncation are logged
   as warnings. If the MASA has no audit-log endpoint, the registrar only warns.
-- The registrar does not verify the voucher signature itself; it relies on the TLS connection to
-  the MASA. The pledge is the party that verifies the voucher.
+- Before the registrar accepts the pledge and forwards anything, the MASA's answer must be a
+  voucher whose signature verifies, that names the pledge and the nonce of the request, and
+  that pins a certificate the registrar's own certificate chains to (`check_voucher`);
+  otherwise 502. Whether the signer is the manufacturer's MASA, the registrar does not check: it
+  relies on the TLS connection to the MASA. The pledge is the party that verifies that.
 - Error responses of all services carry a short `text/plain; charset=utf-8` message (RFC 8995
   section 5.6). Only the reasons of the services' own checks go out; internal errors, paths and
   key material stay in the log (`crates/common/src/server_error.rs`).
@@ -215,22 +242,38 @@ and checked against an anchor it already has (`crates/pledge-lib/src/svr.rs`,
   IDevID and that contains a fresh 128-bit random nonce and the registrar certificate from the
   trigger. A forged trigger therefore only produces a PVR naming the registrar the attacker chose;
   the MASA issues a voucher for that PVR to no other registrar.
-- **Voucher.** The x5c chain of the signature must end in `vendor_ca_certificate`, the MASA's CA, and
+- **Voucher.** Taken only in the pledge's own voucher format (415 otherwise), so the sender can
+  not choose the format and with it the checks. The x5c chain of the signature must end in
+  `vendor_ca_certificate`, the MASA's CA, and
   the signer must not be an IDevID (no subject serialNumber). The voucher must
   carry a `pinned-domain-cert`, the pledge's serial number and exactly the nonce of the pledge's
   outstanding request; the nonce is discarded once a voucher is accepted, so a voucher is never
   accepted twice. A voucher with `idevid-issuer` must name the AuthorityKeyIdentifier of the
   pledge's own IDevID. A voucher without nonce is refused when the pledge sent one, a voucher that
   demands revocation checks is refused, and a voucher with `expires-on` needs the `clock` feature.
-  A JWS voucher must in addition carry a valid signature by the registrar certificate from the
-  trigger, and that certificate must chain to the voucher's `pinned-domain-cert`.
+  The registrar certificate from the trigger must chain to the voucher's `pinned-domain-cert`,
+  and a JWS voucher must in addition carry a valid signature by a registrar certificate
+  (id-kp-cmcRA) of that domain. A rejected voucher changes the pledge's state only before its
+  first accepted one.
 - **LDevID.** Must chain to the accepted voucher's `pinned-domain-cert`, carry the pledge's serial
   number and certify the pledge's own key.
 - **CA certificates.** The signer's x5c chain must end in the accepted voucher's
-  `pinned-domain-cert`. Before a voucher is accepted, CA certificates are refused.
+  `pinned-domain-cert`, and the signer must be a registrar (id-kp-cmcRA) or the pinned
+  certificate itself; an LDevID or agent certificate of the domain is refused. Each of the at
+  most 16 CA certificates must be issued below the pinned certificate. A CA above it is taken
+  only if the pinned certificate itself signed the list: that the pinned certificate's
+  signature verifies with a CA's key says nothing about that CA, as a matching key can be
+  computed for any ECDSA signature. Before a voucher is accepted, CA certificates are refused.
 
 Certificate chains in `pledge-lib` are checked without OpenSSL and support ECDSA P-256 with
-SHA-256 only (`crates/pledge-lib/src/trust.rs`).
+SHA-256 only (`crates/pledge-lib/src/trust.rs`). A chain has at most 8 certificates;
+pathLenConstraint is enforced, and a certificate with a critical extension other than
+basicConstraints, keyUsage, extendedKeyUsage and subjectAltName is refused, name constraints
+among them.
+
+Signed artifacts (`crates/signeable-payload`): a JWS with an unprotected header or more than 4
+signatures is refused, a COSE object must carry its algorithm in the protected header and no
+unknown critical header parameter, and x5c, x5chain and x5bag hold at most 16 certificates.
 
 #### Pledge discovery (DNS-SD over mDNS)
 
@@ -245,7 +288,7 @@ advertise any serial number at any address, or answer for a real pledge.
   foreign serial number cannot produce these artifacts.
 - With `bootstrap_serials` set, the agent takes only those serial numbers; an empty list takes
   any advertised pledge, which an attacker can then add to the candidates.
-- The browse is bounded: at most `autodiscover_timeout_ms` (validated, at most 60 s) and at most
+- The browse is bounded: at most `autodiscover_timeout_ms` (validated, at most 10 s) and at most
   `autodiscover_max_pledges` pledges (at most 1024). Instance names outside RFC 6763 (control
   characters, more than 63 octets), other service types, answers without a usable address and
   further answers for an already found serial number are dropped.
