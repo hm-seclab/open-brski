@@ -224,6 +224,17 @@ fn ser(raw: Vec<u8>, pledge_key: &KeyPair, domain: &rcgen::Certificate) -> anyho
 }
 
 #[test]
+fn rejects_certificates_issued_by_an_end_entity() {
+    let c = example_certs::generate_certs();
+    // The registrar's EE certificate belongs to the domain but is not a CA: what it signs must
+    // not chain to the domain CA.
+    let pledge_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let forged = ldevid(&pledge_key, SERIAL, &c.registrar);
+    let chain = [forged, c.registrar.0.der().to_vec()];
+    assert!(trust::verify_chain(&trust::parse(c.registrar_ca.0.der()).unwrap(), &chain).is_err());
+}
+
+#[test]
 fn accepts_ldevid_from_pinned_domain() {
     let c = example_certs::generate_certs();
     ser(

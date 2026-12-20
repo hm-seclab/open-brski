@@ -10,7 +10,7 @@ use p256::{
 };
 use x509_cert::{
     der::{asn1::ObjectIdentifier, Decode, Encode},
-    ext::pkix::name::DirectoryString,
+    ext::pkix::{name::DirectoryString, BasicConstraints, KeyUsage},
     Certificate,
 };
 
@@ -30,8 +30,27 @@ fn public_key(cert: &Certificate) -> Result<VerifyingKey> {
     VerifyingKey::from_sec1_bytes(bytes).map_err(|_| anyhow!("Not a P-256 public key"))
 }
 
+/// An issuer must be a CA (RFC 5280 section 4.2.1.9) allowed to sign certificates (4.2.1.3).
+/// Otherwise any end-entity certificate of the domain could issue certificates the pledge accepts.
+fn check_is_ca(issuer: &Certificate) -> Result<()> {
+    let tbs = issuer.tbs_certificate();
+    let is_ca = tbs
+        .get_extension::<BasicConstraints>()
+        .map_err(|_| anyhow!("Malformed basicConstraints"))?
+        .is_some_and(|(_, bc)| bc.ca);
+    ensure!(is_ca, "Issuer is not a CA certificate");
+    if let Some((_, usage)) = tbs
+        .get_extension::<KeyUsage>()
+        .map_err(|_| anyhow!("Malformed keyUsage"))?
+    {
+        ensure!(usage.key_cert_sign(), "Issuer may not sign certificates");
+    }
+    Ok(())
+}
+
 /// Checks that `issuer` signed `cert`.
 fn verify_issued_by(cert: &Certificate, issuer: &Certificate) -> Result<()> {
+    check_is_ca(issuer)?;
     ensure!(
         cert.tbs_certificate().issuer() == issuer.tbs_certificate().subject(),
         "Certificate is not issued by the trust anchor"
