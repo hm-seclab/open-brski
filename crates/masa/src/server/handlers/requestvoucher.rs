@@ -18,7 +18,8 @@ use signeable_payload::signeable::{
 };
 use tracing::{event, Level};
 
-use crate::server::server::ServerState;
+use crate::{parsed_config::ParsedConfig, server::server::ServerState};
+use common::pki::{subject_serial_number, verify_chain};
 
 // We don't trust client's to supply just any base64 encoded data, so we parse it.
 #[tracing::instrument(target = "MASA", skip(state, headers, bytes))]
@@ -50,29 +51,26 @@ pub async fn handle_requestvoucher(
     event!(Level::INFO, "Verifying signed RVR");
     let verified = verifyable_rvr.verify(None)?;
     let rvr = verified.payload().clone();
+    let rvr_chain = verified
+        .headers()
+        .x509_certificate_chain()
+        .ok_or(ServerError::BadRequestWithReason(
+            "RVR carries no x5c certificate chain".to_string(),
+        ))?;
 
     event!(Level::DEBUG, "RVR: {:#?}", rvr);
 
-    let cert_to_pin = rvr.details.agent_provided_proximity_registrar_cert.ok_or(
-        ServerError::BadRequestWithReason(
-            "Registrar did not provide certificate to pin".to_string(),
-        ),
-    )?;
-    event!(
-        Level::DEBUG,
-        "Registrar requested cert to pin: {:#?}",
-        cert_to_pin
-    );
+    let pvr = check_rvr(&state.config, &token_type, &rvr, &rvr_chain)?;
 
     event!(Level::INFO, "Building voucher");
     let mut voucher_details = VoucherArtifactDetails::default();
 
-    // skip verification for now
-    voucher_details.assertion = rvr.details.assertion;
-    voucher_details.serial_number = rvr.details.serial_number;
-    voucher_details.nonce = rvr.details.nonce;
+    // Everything the voucher states comes from the pledge-signed PVR.
+    voucher_details.assertion = pvr.details.assertion;
+    voucher_details.serial_number = pvr.details.serial_number;
+    voucher_details.nonce = pvr.details.nonce;
     voucher_details.created_on = Some(chrono::Utc::now());
-    voucher_details.pinned_domain_cert = Some(cert_to_pin);
+    voucher_details.pinned_domain_cert = pvr.details.agent_provided_proximity_registrar_cert;
 
     let voucher_artifact = VoucherArtifact {
         details: voucher_details,
@@ -104,4 +102,158 @@ pub async fn handle_requestvoucher(
 
     event!(Level::INFO, "Issued voucher!");
     Ok(signed)
+}
+
+/// The MASA's checks on a Registrar Voucher Request (RFC 8995 section 5.5, BRSKI-PRM).
+/// Returns the verified prior-signed PVR, which is the only source for the voucher's content.
+pub(crate) fn check_rvr(
+    config: &ParsedConfig,
+    token_type: &TokenType,
+    rvr: &VoucherRequest,
+    rvr_chain: &[Vec<u8>],
+) -> Result<VoucherRequest, ServerError> {
+    let forbidden = |msg: &str| ServerError::Forbidden(msg.to_string());
+
+    // 1. The RVR carries the PVR, signed by an IDevID that this vendor issued.
+    let raw_pvr = rvr
+        .details
+        .prior_signed_voucher_request
+        .clone()
+        .ok_or_else(|| forbidden("RVR has no prior-signed-voucher-request"))?;
+    let verified_pvr = RawSigned::<VoucherRequest>::new(raw_pvr)
+        .into_verifyable_boxed(token_type.signature_type().get_sv::<VoucherRequest>()?)
+        .verify(None)?;
+    let pvr = verified_pvr.payload().clone();
+    let pvr_chain = verified_pvr
+        .headers()
+        .x509_certificate_chain()
+        .ok_or_else(|| forbidden("PVR carries no x5c certificate chain"))?;
+    let idevid = verify_chain(&[config.ca_certificate.clone()], &pvr_chain)?;
+
+    // 2. Registrar, PVR and IDevID all name the same pledge, and the nonce is the pledge's.
+    let serial = subject_serial_number(&idevid)?;
+    if pvr.details.serial_number != serial || rvr.details.serial_number != serial {
+        return Err(forbidden("Serial numbers of RVR, PVR and IDevID differ"));
+    }
+    if rvr.details.nonce != pvr.details.nonce {
+        return Err(forbidden("RVR nonce differs from the PVR nonce"));
+    }
+
+    // 3. Proximity: the registrar that signed the RVR is the one the pledge was shown.
+    let proximity = pvr
+        .details
+        .agent_provided_proximity_registrar_cert
+        .as_ref()
+        .ok_or_else(|| forbidden("PVR has no agent-provided-proximity-registrar-cert"))?;
+    let proximity: openssl::x509::X509 = (**proximity).clone();
+    verify_chain(&[proximity], rvr_chain)
+        .map_err(|_| forbidden("RVR signer is not the registrar the pledge was shown"))?;
+
+    Ok(pvr)
+}
+
+#[cfg(test)]
+mod tests {
+    //! Attacks from GHSA-h9gx-8hf8-6phv finding 3: no voucher without a genuine pledge PVR
+    //! and the registrar that pledge was shown.
+    use super::*;
+    use brski_prm_artifacts::{
+        ietf_voucher::request_artifact::VoucherRequestArtifactDetails, token_type::VoucherTokenType,
+    };
+    use example_certs::OpensslTestCerts;
+    use openssl::{
+        pkey::{PKey, Private},
+        x509::X509,
+    };
+    use signeable_payload::header::HeaderSet;
+
+    const SERIAL: &str = "00-D0-E5-F2-00-02";
+    const COSE: TokenType = TokenType::Voucher(VoucherTokenType::COSE);
+
+    struct Setup {
+        config: ParsedConfig,
+        certs: OpensslTestCerts,
+        attacker: OpensslTestCerts,
+    }
+
+    fn setup() -> Setup {
+        let certs: OpensslTestCerts = example_certs::generate_certs().into();
+        let attacker: OpensslTestCerts = example_certs::generate_certs().into();
+        let config = ParsedConfig {
+            config: Default::default(),
+            ca_certificate: certs.vendor_ca.0.clone(),
+            ca_key: certs.vendor_ca.1.private_key_to_pkcs8().unwrap(),
+            masa_certificate: certs.vendor.0.clone(),
+            masa_key: certs.vendor.1.private_key_to_pkcs8().unwrap(),
+        };
+        Setup { config, certs, attacker }
+    }
+
+    fn signed_pvr(s: &Setup, idevid: &(X509, PKey<Private>)) -> Vec<u8> {
+        let mut details = VoucherRequestArtifactDetails::default();
+        details.serial_number = SERIAL.to_string();
+        details.nonce = Some(b"42".to_vec());
+        details.agent_provided_proximity_registrar_cert = Some(s.certs.registrar_ca.0.clone().into());
+        let mut header = HeaderSet::new();
+        header.set_algorithm("ES256", true);
+        header.set_x509_certificate_chain(&vec![idevid.0.to_der().unwrap()], true);
+        Unsigned::new(VoucherRequest { details }, header)
+            .into_signeable_boxed(COSE.signature_type().get_sv().unwrap())
+            .sign(idevid.1.private_key_to_pkcs8().unwrap(), BasicSigningContext::new())
+            .unwrap()
+            .data()
+    }
+
+    fn rvr(pvr: Vec<u8>) -> VoucherRequest {
+        let mut details = VoucherRequestArtifactDetails::default();
+        details.serial_number = SERIAL.to_string();
+        details.nonce = Some(b"42".to_vec());
+        details.prior_signed_voucher_request = Some(pvr);
+        VoucherRequest { details }
+    }
+
+    fn check(s: &Setup, rvr: &VoucherRequest, registrar: &X509) -> Result<VoucherRequest, ServerError> {
+        check_rvr(&s.config, &COSE, rvr, &[registrar.to_der().unwrap()])
+    }
+
+    #[test]
+    fn accepts_genuine_rvr_and_pins_proximity_cert() {
+        let s = setup();
+        let pvr = check(&s, &rvr(signed_pvr(&s, &s.certs.pledge)), &s.certs.registrar.0).unwrap();
+        let pinned = pvr.details.agent_provided_proximity_registrar_cert.unwrap();
+        assert_eq!(pinned.to_der().unwrap(), s.certs.registrar_ca.0.to_der().unwrap());
+    }
+
+    #[test]
+    fn rejects_pvr_from_foreign_idevid() {
+        let s = setup();
+        let r = rvr(signed_pvr(&s, &s.attacker.pledge));
+        assert!(check(&s, &r, &s.certs.registrar.0).is_err());
+    }
+
+    #[test]
+    fn rejects_registrar_the_pledge_was_not_shown() {
+        let s = setup();
+        let r = rvr(signed_pvr(&s, &s.certs.pledge));
+        assert!(check(&s, &r, &s.attacker.registrar.0).is_err());
+    }
+
+    #[test]
+    fn rejects_missing_pvr() {
+        let s = setup();
+        let mut r = rvr(signed_pvr(&s, &s.certs.pledge));
+        r.details.prior_signed_voucher_request = None;
+        assert!(check(&s, &r, &s.certs.registrar.0).is_err());
+    }
+
+    #[test]
+    fn rejects_serial_or_nonce_swap() {
+        let s = setup();
+        let mut r = rvr(signed_pvr(&s, &s.certs.pledge));
+        r.details.serial_number = "other".to_string();
+        assert!(check(&s, &r, &s.certs.registrar.0).is_err());
+        let mut r = rvr(signed_pvr(&s, &s.certs.pledge));
+        r.details.nonce = Some(b"43".to_vec());
+        assert!(check(&s, &r, &s.certs.registrar.0).is_err());
+    }
 }

@@ -1563,6 +1563,7 @@ dependencies = [
  "chrono",
  "cli",
  "common",
+ "example-certs",
  "openssl",
  "reqwest",
  "signeable-payload",
