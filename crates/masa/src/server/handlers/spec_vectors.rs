@@ -95,7 +95,7 @@ fn masa_checks_rvr_figure_54() {
     // As published, the MASA has no domain CA and so can not relate the RVR signer to the
     // registrar shown to the pledge.
     let reason = forbidden(check_rvr(&config, &JWS, &rvr, &chain));
-    assert!(reason.contains("not in the domain"), "{reason}");
+    assert!(reason.contains("another domain"), "{reason}");
 
     // With TestCA, everything up to the agent passes.
     let test_ca = pem("prm05-testca.pem");

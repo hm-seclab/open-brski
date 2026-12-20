@@ -55,10 +55,11 @@ fn config(registrar: X509, agent: X509, idevid_anchor: X509, ca: X509) -> Parsed
         ca_key: vec![],
         registrar_certificate: registrar,
         registrar_key: vec![],
-        reg_agt_ee_cert: agent,
+        reg_agt_ee_certs: vec![agent],
         idevid_ca_certificate: idevid_anchor,
         tls_server: None,
         masa_client: reqwest::Client::new(),
+        masa: crate::masa_url::MasaPolicy::from_config(&Default::default()).unwrap(),
     }
 }
 
@@ -91,14 +92,14 @@ fn registrar_accepts_pvr_figure_53() {
     let jws = VoucherTokenType::JWS;
     check_pvr(&config, &jws, &pvr, &chain, rvr_time()).unwrap();
 
-    // Red checks: another agent, another registrar, a clock before the agent signed.
+    // Red checks: another agent, another domain, a clock before the agent signed.
     let (_, rvr_chain) = verify(&vector("prm23-fig54-rvr.json"));
     let rvr_signer = X509::from_der(&rvr_chain[0]).unwrap();
     let mut other = prm_setup().0;
-    other.reg_agt_ee_cert = rvr_signer.clone();
+    other.reg_agt_ee_certs = vec![rvr_signer];
     assert!(check_pvr(&other, &jws, &pvr, &chain, rvr_time()).is_err());
     let mut other = prm_setup().0;
-    other.registrar_certificate = rvr_signer;
+    other.ca_certificate = pem("jws16-mysiteca.pem");
     assert!(check_pvr(&other, &jws, &pvr, &chain, rvr_time()).is_err());
     let before: chrono::DateTime<chrono::Utc> = "2022-09-22T05:00:00Z".parse().unwrap();
     assert!(check_pvr(&config, &jws, &pvr, &chain, before).is_err());
@@ -171,7 +172,14 @@ fn built_rvr_has_the_shape_of_figure_54() {
     let config = crate::server::server::test_support::state(&certs).config;
     let raw_pvr = vector("prm23-fig53-pvr.json");
     let (pvr, chain) = verify(&raw_pvr);
-    let rvr = build_rvr(&config, &pvr, raw_pvr.clone(), &chain).unwrap();
+    let rvr = build_rvr(
+        &config,
+        &pvr,
+        raw_pvr.clone(),
+        &chain,
+        &config.reg_agt_ee_certs[0],
+    )
+    .unwrap();
     let unsigned: Unsigned<VoucherRequest> = RegistrarVoucherRequestResponse::new(
         rvr,
         [

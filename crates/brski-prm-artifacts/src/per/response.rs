@@ -20,7 +20,6 @@ impl TryFrom<PledgeEnrollRequestResponse> for Unsigned<PledgeEnrollRequest> {
             true,
         );
         header_set.set_critical(["created-on"].as_ref());
-        header_set.set_content_type(value.signature_type.as_content_type(), false);
         // RFC 3339 date-time, as draft-ietf-anima-brski-prm section 7.2.2.2 requires.
         let created_on = value
             .created_on
@@ -28,7 +27,8 @@ impl TryFrom<PledgeEnrollRequestResponse> for Unsigned<PledgeEnrollRequest> {
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         header_set.set_claim("created-on", Some(created_on.into()), true)?;
 
-        let data = Unsigned::new(value.payload, header_set);
+        let data = Unsigned::new(value.payload, header_set)
+            .with_content_type(value.signature_type.as_content_type());
 
         Ok(data)
     }

@@ -1,4 +1,7 @@
-use brski_prm_artifacts::ietf_voucher::{artifact::VoucherArtifact, VoucherRequest};
+use brski_prm_artifacts::{
+    ietf_voucher::{artifact::VoucherArtifact, VoucherRequest},
+    token_type::VoucherTokenType,
+};
 use common::server_error::ServerError;
 use reqwest::header::CONTENT_TYPE;
 use signeable_payload::signeable::{raw_signed::RawSigned, signed::Signed};
@@ -8,23 +11,21 @@ use crate::masa_url::MasaUrl;
 
 use reqwest::{header::ACCEPT, Client};
 
+/// `token_type` is the format of the RVR, which the voucher must come in too (BRSKI-PRM
+/// section 7.3.1). It is passed explicitly: the `cty` header of the RVR describes its payload,
+/// not the media type of the request.
 #[tracing::instrument(target = "Registrar", skip(rvr, client))]
 pub async fn get_voucher_from_masa(
     masa_url: &MasaUrl,
     rvr: Signed<VoucherRequest>,
+    token_type: VoucherTokenType,
     client: &Client,
 ) -> Result<RawSigned<VoucherArtifact>, ServerError> {
     event!(Level::DEBUG, "PVR to be sent: {:#?}", rvr);
 
     let requestvoucher_masa_url = format!("{}/.well-known/brski/requestvoucher", masa_url.base());
 
-    // from the RVR we signed, we can get the requested content type for for the voucher from the MASA
-    let rvr_content_type = rvr
-        .header()
-        .content_type()
-        .ok_or(ServerError::InternalError(anyhow::anyhow!(
-            "No content type in RVR"
-        )))?;
+    let rvr_content_type = token_type.as_content_type();
     let requested_voucher_content_type = rvr_content_type;
 
     event!(

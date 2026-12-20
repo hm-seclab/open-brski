@@ -7,6 +7,7 @@ use signeable_payload::signeable::unsigned::Unsigned;
 pub struct RegistrarVoucherRequestResponse {
     payload: VoucherRequest,
     registrar_ldevid_certs: Vec<X509>,
+    pledge_certs: Vec<Vec<u8>>,
     signature_type: VoucherTokenType,
 }
 
@@ -44,16 +45,31 @@ impl TryFrom<RegistrarVoucherRequestResponse> for Unsigned<VoucherRequest> {
         }
 
         let mut header_set = signeable_payload::header::HeaderSet::new();
-        header_set.set_x509_certificate_chain(&value.registrar_ldevid_certs, true);
+        match value.signature_type {
+            VoucherTokenType::JWS => {
+                header_set.set_x509_certificate_chain(&value.registrar_ldevid_certs, true)
+            }
+            // draft-ietf-anima-constrained-voucher-32 section 9.2.1: an unprotected x5bag with
+            // the registrar's chain and the certificates the pledge identified itself with.
+            VoucherTokenType::COSE => {
+                let bag: Vec<&[u8]> = value
+                    .registrar_ldevid_certs
+                    .iter()
+                    .map(AsRef::as_ref)
+                    .chain(value.pledge_certs.iter().map(Vec::as_slice))
+                    .collect();
+                header_set.set_x509_certificate_bag(&bag, false)
+            }
+        }
         header_set.set_algorithm(
             signeable_payload::algorithm::Algorithm::ES256.to_string(),
             true,
         );
         // draft-ietf-anima-jws-voucher section 3.2: typ belongs in the protected header.
         header_set.set_token_type(value.signature_type.as_token_type(), true);
-        header_set.set_content_type(value.signature_type.as_content_type(), false);
 
-        Ok(Unsigned::new(value.payload, header_set))
+        Ok(Unsigned::new(value.payload, header_set)
+            .with_content_type(value.signature_type.as_content_type()))
     }
 }
 
@@ -66,7 +82,16 @@ impl RegistrarVoucherRequestResponse {
         Self {
             payload,
             registrar_ldevid_certs: registrar_ldevid_certs.into_iter().map(Into::into).collect(),
+            pledge_certs: Vec::new(),
             signature_type,
         }
+    }
+
+    /// The pledge's certificate chain, from the PVR. A COSE RVR carries it next to the
+    /// registrar's chain in its x5bag (draft-ietf-anima-constrained-voucher-32 section 9.2.1);
+    /// a JWS RVR does not use it.
+    pub fn with_pledge_certs(mut self, certs: impl IntoIterator<Item = impl AsRef<[u8]>>) -> Self {
+        self.pledge_certs = certs.into_iter().map(|c| c.as_ref().to_vec()).collect();
+        self
     }
 }

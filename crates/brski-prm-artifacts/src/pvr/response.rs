@@ -48,10 +48,10 @@ impl TryFrom<PledgeVoucherRequestResponse> for Unsigned<VoucherRequest> {
             signeable_payload::algorithm::Algorithm::ES256.to_string(),
             true,
         );
-        header_set.set_content_type(value.signature_type.as_content_type(), false);
         header_set.set_token_type(value.signature_type.as_token_type(), true);
 
-        let data = Unsigned::new(value.voucher_request, header_set);
+        let data = Unsigned::new(value.voucher_request, header_set)
+            .with_content_type(value.signature_type.as_content_type());
 
         Ok(data)
     }

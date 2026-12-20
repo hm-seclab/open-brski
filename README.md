@@ -169,6 +169,35 @@ the signature formats it uses. If a pledge answers 404 there, the registrar-agen
 `pledge_data_format` from its `[registrar_agent]` section (`json` by default) and to the
 signature format that goes with it (JWS for JSON, COSE for CBOR).
 
+#### CBOR/COSE mode
+
+The COSE mode follows draft-ietf-anima-constrained-voucher-32 (cBRSKI) and
+draft-ietf-anima-rfc8366bis-39:
+
+- Voucher and voucher-request are YANG-CBOR (RFC 9254) with the SIDs of rfc8366bis-39 sections
+  8.5 and 9.4: the container keyed by its SID (2451, 2501), the leaves by SID delta, `assertion`
+  as its enum value. That includes the BRSKI-PRM leaves agent-provided-proximity-registrar-cert
+  (2515), agent-sign-cert (2516) and agent-signed-data (2517). Output always uses SIDs; input
+  may use SIDs, absolute SIDs (tag 47), names or a mix, as the draft's section 15.2.2 requires.
+  agent-sign-cert stays an array of certificates, as BRSKI-PRM section 7.3.4.1 refines it for
+  JSON; a single byte string is read as one certificate.
+- Signatures are tagged COSE_Sign1 (RFC 9052) with `alg` protected. The PVR carries the IDevID
+  chain in a protected x5chain, because in BRSKI-PRM the registrar has no TLS client
+  certificate to identify the pledge (cBRSKI allows this for vendor-specific cases). The RVR
+  carries the registrar's chain and the PVR's chain in an unprotected x5bag (cBRSKI section
+  9.2.1); the verifier finds the signer in the bag by its key. The MASA puts its chain into a
+  protected x5bag, since the pledge stores only the vendor trust anchor (section 9.2.3). Before
+  forwarding a COSE voucher the registrar removes unprotected x5bag/x5chain (section 6.8).
+- Media types: `application/voucher+cose` for vouchers and voucher-requests, as the draft
+  registers it (IANA has it provisionally, with CoAP Content-Format 836). BRSKI-PRM defines its
+  other artifacts (status, PER, wrapped CA certificates, agent-signed-data) only as JWS with
+  `application/jose+json`; their COSE counterpart here is `application/cose;
+  cose-type="cose-sign1"` (RFC 9052 section 2). `application/cose+cbor`, which earlier versions
+  sent, is still accepted on input. The payload of these artifacts is CBOR keyed by the JSON
+  member names, like the cBRSKI status telemetry (Appendix B); no SIDs exist for them.
+- The HTTP Content-Type is set per artifact and no longer copied into a `cty` header: `cty`
+  describes the payload (RFC 7515 section 4.1.10, RFC 9052 section 3.1), not the signed object.
+
 #### Pledge discovery (mDNS)
 
 BRSKI-PRM section 6.1.2 makes DNS-SD over mDNS the minimum discovery of pledges:
@@ -236,7 +265,8 @@ CA and with the serial number from the verified IDevID.
 ### Known limitations
 
 - COSE vouchers carry no registrar signature: BRSKI-PRM specifies the countersigned voucher only
-  for JWS. A COSE pledge therefore has no proof that the registrar holds the pinned domain's key.
+  for JWS, and cBRSKI (draft-ietf-anima-constrained-voucher-32) defines none either. A COSE pledge
+  therefore has no proof that the registrar holds the pinned domain's key.
 - Peers are pinned by configuration (a list of registrar-agents per registrar, one registrar per
   MASA). There is no enrollment of further agents and no sales integration on the MASA.
 - A JWS pledge checks the registrar countersignature with the certificate from its trigger, so

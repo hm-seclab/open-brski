@@ -30,6 +30,9 @@ base64.workspace = true
 # Enroll-Resp: certs-only CMS SignedData, without OpenSSL so pledge-lib can use it.
 cms.workspace = true
 [dev-dependencies]
+# The COSE interop tests against draft-ietf-anima-constrained-voucher-32 need the COSE signer.
+signeable-payload = { workspace = true, features = ["cose"] }
+x509-cert.workspace = true
 example-certs = { path = "../example-certs" }
 serde_json.workspace = true
 ciborium.workspace = true

@@ -6,11 +6,22 @@ pub const JSON: &str = "application/json";
 pub const CBOR: &str = "application/cbor";
 pub const JWS_VOUCHER: &str = "application/voucher-jws+json";
 
+/// COSE_Sign1-signed CBOR voucher or voucher-request: draft-ietf-anima-constrained-voucher-32
+/// section 15.2 (IANA: provisional registration, CoAP Content-Format 836).
 pub const COSE_VOUCHER: &str = "application/voucher+cose";
 
 pub const JOSE: &str = "application/jose+json";
 
-pub const COSE: &str = "application/cose+cbor";
+/// The other COSE-signed BRSKI-PRM artifacts (status, PER, wrapped CA certificates, agent-signed
+/// data). BRSKI-PRM defines them only as JWS with application/jose+json; the COSE counterpart is
+/// the generic application/cose of RFC 9052 section 2, with cose-type naming the COSE_Sign1.
+pub const COSE: &str = "application/cose; cose-type=\"cose-sign1\"";
+
+/// `type/subtype` of [`COSE`].
+const COSE_ESSENCE: &str = "application/cose";
+
+/// Not registered; earlier versions of this crate sent it. Accepted on input only.
+const LEGACY_COSE: &str = "application/cose+cbor";
 
 pub const PKCS7: &str = "application/pkcs7-mime";
 
@@ -78,9 +89,7 @@ impl TokenType {
         match essence(content_type).as_str() {
             JWS_VOUCHER => Some(TokenType::Voucher(VoucherTokenType::JWS)),
             COSE_VOUCHER => Some(TokenType::Voucher(VoucherTokenType::COSE)),
-            JOSE => Some(TokenType::Plain(PlainTokenType::JOSE)),
-            COSE => Some(TokenType::Plain(PlainTokenType::COSE)),
-            _ => None,
+            _ => PlainTokenType::from_content_type(content_type).map(TokenType::Plain),
         }
     }
 }
@@ -141,7 +150,7 @@ impl PlainTokenType {
     pub fn as_token_type(&self) -> String {
         match self {
             PlainTokenType::JOSE => JSON.replace("application/", ""),
-            PlainTokenType::COSE => COSE.replace("application/", ""),
+            PlainTokenType::COSE => "cose".to_string(),
         }
     }
 
@@ -157,7 +166,7 @@ impl PlainTokenType {
     pub fn from_content_type(content_type: &str) -> Option<Self> {
         match essence(content_type).as_str() {
             JOSE => Some(PlainTokenType::JOSE),
-            COSE => Some(PlainTokenType::COSE),
+            COSE_ESSENCE | LEGACY_COSE => Some(PlainTokenType::COSE),
             _ => None,
         }
     }
@@ -187,10 +196,37 @@ mod tests {
             VoucherTokenType::from_content_type("application/VOUCHER+cose; x=1"),
             Some(VoucherTokenType::COSE)
         ));
-        assert!(matches!(
-            TokenType::from_content_type("application/cose+cbor;a=b"),
-            Some(TokenType::Plain(PlainTokenType::COSE))
-        ));
+        for value in [
+            COSE,
+            "application/cose",
+            "application/cose+cbor;a=b",
+            "APPLICATION/COSE; cose-type=cose-sign1",
+        ] {
+            assert!(
+                matches!(
+                    TokenType::from_content_type(value),
+                    Some(TokenType::Plain(PlainTokenType::COSE))
+                ),
+                "{value}"
+            );
+        }
+    }
+
+    /// The registered and draft-defined media types are emitted, never the legacy one.
+    #[test]
+    fn emitted_media_types() {
+        assert_eq!(
+            VoucherTokenType::COSE.as_content_type(),
+            "application/voucher+cose"
+        );
+        assert_eq!(
+            essence(PlainTokenType::COSE.as_content_type()),
+            "application/cose"
+        );
+        assert!(PlainTokenType::COSE
+            .as_content_type()
+            .contains("cose-type=\"cose-sign1\""));
+        assert!(VoucherTokenType::from_content_type("application/voucher-cose+cbor").is_none());
     }
 
     #[test]

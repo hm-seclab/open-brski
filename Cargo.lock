@@ -338,6 +338,7 @@ dependencies = [
  "strum",
  "thiserror",
  "tracing",
+ "x509-cert",
 ]
 
 [[package]]

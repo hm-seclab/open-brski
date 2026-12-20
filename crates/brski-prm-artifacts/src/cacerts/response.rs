@@ -21,9 +21,9 @@ impl TryFrom<CaCertsResponse> for Unsigned<CaCerts> {
         );
         // draft-ietf-anima-brski-prm section 7.5.2.2 defines only alg and x5c here; unlike the
         // PER there is no created-on, so no crit either.
-        header_set.set_content_type(value.signature_type.as_content_type(), false);
 
-        Ok(Unsigned::new(value.payload, header_set))
+        Ok(Unsigned::new(value.payload, header_set)
+            .with_content_type(value.signature_type.as_content_type()))
     }
 }
 

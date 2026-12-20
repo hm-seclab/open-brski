@@ -191,7 +191,10 @@ which it uses to verify IDevIDs. `open-brski test-certs` writes a vendor CA key 
   section 5.6). Only the reasons of the services' own checks go out; internal errors, paths and
   key material stay in the log (`crates/common/src/server_error.rs`).
 - For JWS vouchers the registrar adds its own signature (BRSKI-PRM section 7.3.6). For COSE no
-  countersigned format is specified, so the voucher is passed on as the MASA signed it.
+  countersigned format is specified (neither in BRSKI-PRM nor in
+  draft-ietf-anima-constrained-voucher-32), so the voucher is passed on as the MASA signed it,
+  minus unprotected x5bag/x5chain headers (cBRSKI section 6.8), which the signature does not
+  cover.
 
 #### Registrar-agent → pledge (plain HTTP)
 
@@ -256,6 +259,10 @@ configuration or from the accepted voucher. Where the receiver already knows the
 (agent-signed-data on the registrar, the registrar countersignature on the pledge), that key is
 passed to the verifier, which then uses only that key, whatever the x5c header says
 (`crates/signeable-payload/src/jws/josekit.rs`, `crates/signeable-payload/src/cose/cose.rs`).
+A COSE RVR has its certificates in an unprotected x5bag, as cBRSKI prescribes: the verifier
+takes the bag certificate whose key verifies the signature and returns the path from it as the
+chain to check. The bag is not covered by the signature, so it proves nothing beyond that key;
+trust again comes only from the chain check against the configured anchor.
 
 ## Repository security measures
 

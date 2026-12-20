@@ -99,7 +99,8 @@ pub async fn handle_requestvoucher(
             state.config.ca_certificate.clone(),
         ],
         requested_token_type,
-    );
+    )
+    .with_pledge_certs(&pvr_chain);
 
     event!(Level::INFO, "Built RVR");
     event!(Level::DEBUG, "RVR: {:#?}", rvr);
@@ -117,9 +118,10 @@ pub async fn handle_requestvoucher(
     let rvr_bytes = signed_rvr.data();
 
     event!(Level::INFO, "Sending raw signed RVR to MASA");
-    let issued_voucher = client::get_voucher_from_masa(&masa_url, signed_rvr, &state.client)
-        .await
-        .map_err(masa_error)?;
+    let issued_voucher =
+        client::get_voucher_from_masa(&masa_url, signed_rvr, requested_token_type, &state.client)
+            .await
+            .map_err(masa_error)?;
 
     // RFC 8995 section 5.8, BRSKI-PRM section 7.9: the registrar SHOULD fetch the audit-log.
     // This is done right after the voucher, with the same RVR, so a voucher the MASA did not
@@ -148,7 +150,6 @@ pub async fn handle_requestvoucher(
     headers.set_algorithm(Algorithm::ES256.to_string(), true);
 
     headers.set_x509_certificate_chain(&[reg_cert_x509], true);
-    headers.set_content_type(requested_token_type.as_content_type(), false);
 
     // BRSKI-PRM section 7.3.6: the registrar MUST add its signature to the JWS voucher. No
     // countersigned format is specified for COSE, so a COSE voucher goes out as the MASA signed it.
@@ -168,11 +169,14 @@ pub async fn handle_requestvoucher(
             Level::WARN,
             "COSE voucher is passed on without registrar signature"
         );
-        // Only the content type is taken from this header set, for the response.
-        let mut response_headers = HeaderSet::new();
-        response_headers.set_content_type(requested_token_type.as_content_type(), false);
-        issued_voucher.into_signed(response_headers)
+        // cBRSKI (draft-ietf-anima-constrained-voucher-32 section 6.8): unprotected x5bag and
+        // x5chain are for the registrar only and are removed before forwarding.
+        let stripped =
+            signeable_payload::cose::strip_unprotected_certificates(&issued_voucher.data())
+                .map_err(|e| ServerError::BadGateway(format!("MASA voucher: {e}")))?;
+        RawSigned::<VoucherArtifact>::new(stripped).into_signed(HeaderSet::new())
     };
+    let issued_voucher = issued_voucher.with_content_type(requested_token_type.as_content_type());
     event!(Level::INFO, "Returning issued voucher");
 
     Ok(issued_voucher)

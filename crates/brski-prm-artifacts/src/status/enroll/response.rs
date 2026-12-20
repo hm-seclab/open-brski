@@ -22,9 +22,9 @@ impl TryFrom<PledgeEnrollStatusResponse> for Unsigned<PledgeEnrollStatus> {
             true,
         );
         header_set.set_token_type(value.signature_type.as_token_type(), false);
-        header_set.set_content_type(value.signature_type.as_content_type(), false);
 
-        let data = Unsigned::new(value.status, header_set);
+        let data = Unsigned::new(value.status, header_set)
+            .with_content_type(value.signature_type.as_content_type());
 
         Ok(data)
     }
