@@ -27,10 +27,11 @@ thiserror.workspace = true
 serde_with = { version = "3.8.1", features = ["base64"] }
 base64.workspace = true
 signeable-payload.workspace = true
+# YANG-CBOR (RFC 9254) encoding of voucher and voucher-request with SIDs.
+ciborium.workspace = true
 
 [dev-dependencies]
 example-certs = { path = "../example-certs", features = ["openssl"] }
-ciborium.workspace = true
 
 [lints]
 workspace = true

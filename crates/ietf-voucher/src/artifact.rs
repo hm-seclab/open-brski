@@ -4,10 +4,34 @@ use serde_with::serde_as;
 use crate::{assertion::Assertion, binary::Binary, error::VoucherError, target::ValidityCtx};
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+/// The container `ietf-voucher:voucher`. Serialized by name in JSON (RFC 7951) and by SID in
+/// CBOR (RFC 9254), see [`crate::sid`].
+#[derive(Clone, Default, Debug)]
 pub struct VoucherArtifact {
-    #[serde(rename = "ietf-voucher:voucher")]
     pub details: VoucherArtifactDetails,
+}
+
+impl Serialize for VoucherArtifact {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        crate::sid::serialize(&crate::sid::VOUCHER, &self.details, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for VoucherArtifact {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if deserializer.is_human_readable() {
+            #[derive(Deserialize)]
+            struct Json {
+                #[serde(rename = "ietf-voucher:voucher")]
+                details: VoucherArtifactDetails,
+            }
+            let Json { details } = Json::deserialize(deserializer)?;
+            Ok(Self { details })
+        } else {
+            let details = crate::sid::deserialize_cbor(&crate::sid::VOUCHER, deserializer)?;
+            Ok(Self { details })
+        }
+    }
 }
 
 impl VoucherArtifact {
@@ -403,15 +427,17 @@ mod tests {
         assert!(matches!(verify(None), Err(VoucherError::IssuerKidRequired)));
     }
 
-    fn cbor_get(value: &ciborium::Value, key: &str) -> ciborium::Value {
-        value.as_map().unwrap()[0]
-            .1
+    /// The leaf with SID delta `delta` in a CBOR voucher (RFC 9254, container SID 2451).
+    fn cbor_get(value: &ciborium::Value, delta: u64) -> ciborium::Value {
+        let (key, inner) = &value.as_map().unwrap()[0];
+        assert_eq!(key.as_integer(), Some(2451.into()));
+        inner
             .as_map()
             .unwrap()
             .iter()
-            .find(|(k, _)| k.as_text() == Some(key))
+            .find(|(k, _)| k.as_integer() == Some(delta.into()))
             .map(|(_, v)| v.clone())
-            .unwrap_or_else(|| panic!("missing {key}"))
+            .unwrap_or_else(|| panic!("missing {delta}"))
     }
 
     /// RFC 7951: binary leaves are base64 strings, absent leaves are left out (never null),
@@ -449,15 +475,12 @@ mod tests {
             ciborium::from_reader::<ciborium::Value, _>(&buf[..]).unwrap()
         };
         assert_eq!(
-            cbor_get(&cbor, "idevid-issuer"),
+            cbor_get(&cbor, 5),
             ciborium::Value::Bytes(b"issuer".to_vec())
         );
+        assert_eq!(cbor_get(&cbor, 8), ciborium::Value::Bytes(der));
         assert_eq!(
-            cbor_get(&cbor, "pinned-domain-cert"),
-            ciborium::Value::Bytes(der)
-        );
-        assert_eq!(
-            cbor_get(&cbor, "nonce"),
+            cbor_get(&cbor, 7),
             ciborium::Value::Bytes(b"nonce".to_vec())
         );
     }

@@ -7,17 +7,41 @@ use signeable_payload::signeable::raw_signed::RawSigned;
 use crate::{agent_signed_data::AgentSignedData, assertion::Assertion, binary::Binary};
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+/// The container `ietf-voucher-request:voucher`. Serialized by name in JSON (RFC 7951) and by SID in
+/// CBOR (RFC 9254), see [`crate::sid`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct VoucherRequestArtifact {
-    /// The examples in draft-ietf-anima-brski-prm-23 Appendix A (Figures 53 and 54) use the
-    /// module name "ietf-voucher-request-prm:voucher", while its normative text (section 7.1.2.1)
-    /// and rfc8366bis use "ietf-voucher-request:voucher". The old name is accepted on input for
-    /// interoperability with implementations that follow the examples, and never emitted.
-    #[serde(
-        rename = "ietf-voucher-request:voucher",
-        alias = "ietf-voucher-request-prm:voucher"
-    )]
     pub details: VoucherRequestArtifactDetails,
+}
+
+impl Serialize for VoucherRequestArtifact {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        crate::sid::serialize(&crate::sid::VOUCHER_REQUEST, &self.details, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for VoucherRequestArtifact {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if deserializer.is_human_readable() {
+            #[derive(Deserialize)]
+            struct Json {
+                // The examples in draft-ietf-anima-brski-prm-23 Appendix A (Figures 53 and 54)
+                // use the module name "ietf-voucher-request-prm:voucher", while its normative
+                // text (section 7.1.2.1) and rfc8366bis use "ietf-voucher-request:voucher". The
+                // old name is accepted on input for interoperability, and never emitted.
+                #[serde(
+                    rename = "ietf-voucher-request:voucher",
+                    alias = "ietf-voucher-request-prm:voucher"
+                )]
+                details: VoucherRequestArtifactDetails,
+            }
+            let Json { details } = Json::deserialize(deserializer)?;
+            Ok(Self { details })
+        } else {
+            let details = crate::sid::deserialize_cbor(&crate::sid::VOUCHER_REQUEST, deserializer)?;
+            Ok(Self { details })
+        }
+    }
 }
 
 /// An unparsed Voucher Request artifact as per RFC 8366. It is a superset of the voucher itself.
@@ -332,22 +356,58 @@ mod tests {
         let mut buf = vec![];
         ciborium::into_writer(&request, &mut buf).unwrap();
         let cbor: ciborium::Value = ciborium::from_reader(&buf[..]).unwrap();
-        let inner = cbor.as_map().unwrap()[0].1.as_map().unwrap().clone();
-        for (key, bytes) in [
-            ("idevid-issuer", &b"issuer"[..]),
-            ("nonce", b"nonce"),
-            ("prior-signed-voucher-request", b"pvr"),
-            ("agent-signed-data", b"asd"),
+        let (key, inner) = cbor.as_map().unwrap()[0].clone();
+        assert_eq!(key.as_integer(), Some(2501.into()));
+        let inner = inner.as_map().unwrap().clone();
+        // RFC 9254 delta SIDs of rfc8366bis-39 section 9.4.
+        for (delta, bytes) in [
+            (5u64, &b"issuer"[..]),
+            (7, b"nonce"),
+            (9, b"pvr"),
+            (16, b"asd"),
         ] {
             let value = inner
                 .iter()
-                .find(|(k, _)| k.as_text() == Some(key))
+                .find(|(k, _)| k.as_integer() == Some(delta.into()))
                 .unwrap();
-            assert_eq!(value.1, ciborium::Value::Bytes(bytes.to_vec()), "{key}");
+            assert_eq!(value.1, ciborium::Value::Bytes(bytes.to_vec()), "{delta}");
         }
         assert_eq!(
             ciborium::from_reader::<VoucherRequestArtifact, _>(&buf[..]).unwrap(),
             request
+        );
+    }
+
+    /// RFC 7250 section 3: a public-key leaf is the DER SubjectPublicKeyInfo, never PEM.
+    #[test]
+    fn public_key_leaf_is_der() {
+        use base64::Engine;
+        let key = openssl::ec::EcKey::generate(
+            &openssl::ec::EcGroup::from_curve_name(openssl::nid::Nid::X9_62_PRIME256V1).unwrap(),
+        )
+        .unwrap();
+        let der = openssl::pkey::PKey::from_ec_key(key)
+            .unwrap()
+            .public_key_to_der()
+            .unwrap();
+        let request = VoucherRequestArtifact {
+            details: VoucherRequestArtifactDetails {
+                serial_number: "1".to_string(),
+                proximity_registrar_pubk: Some(der.clone().try_into().unwrap()),
+                ..Default::default()
+            },
+        };
+        let json = serde_json::to_value(&request).unwrap();
+        assert_eq!(
+            json["ietf-voucher-request:voucher"]["proximity-registrar-pubk"],
+            base64::engine::general_purpose::STANDARD.encode(&der)
+        );
+        let mut buf = vec![];
+        ciborium::into_writer(&request, &mut buf).unwrap();
+        let back: VoucherRequestArtifact = ciborium::from_reader(&buf[..]).unwrap();
+        assert_eq!(
+            back.details.proximity_registrar_pubk.unwrap().as_ref(),
+            &der[..]
         );
     }
 }

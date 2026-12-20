@@ -22,6 +22,7 @@ pub mod verified;
 
 pub mod agent_signed_data;
 
+mod sid;
 mod util;
 pub use util::pki;
 
