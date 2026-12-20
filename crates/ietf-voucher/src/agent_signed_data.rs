@@ -19,7 +19,29 @@ pub struct AgentData {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(transparent)]
 pub struct AgentSignedData {
+    #[serde(deserialize_with = "flat_or_wrapped")]
     pub data: AgentData,
+}
+
+/// The examples in draft-ietf-anima-brski-prm-23 Appendix A (Figures 53 and 54) wrap the
+/// agent-signed data in "ietf-voucher-request-prm:agent-signed-data", while the normative CDDL
+/// (section 7.1.1.1.1, Figure 9) defines a flat object. The wrapped form is accepted on input
+/// for interoperability with implementations that follow the examples, and never emitted.
+fn flat_or_wrapped<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<AgentData, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Repr {
+        Flat(AgentData),
+        Wrapped {
+            #[serde(rename = "ietf-voucher-request-prm:agent-signed-data")]
+            data: AgentData,
+        },
+    }
+    Ok(match Repr::deserialize(deserializer)? {
+        Repr::Flat(data) | Repr::Wrapped { data } => data,
+    })
 }
 
 impl AgentSignedData {
@@ -51,5 +73,26 @@ mod tests {
             serde_json::from_value::<AgentSignedData>(expected).unwrap(),
             asd
         );
+    }
+
+    /// The wrapped form of the brski-prm-23 Appendix A examples parses, but is never written.
+    #[test]
+    fn wrapped_agent_signed_data_is_accepted_on_input() {
+        let wrapped = serde_json::json!({
+            "ietf-voucher-request-prm:agent-signed-data": {
+                "created-on": "2022-09-22T05:43:50.125Z",
+                "serial-number": "0123456789"
+            }
+        });
+        let asd = serde_json::from_value::<AgentSignedData>(wrapped).unwrap();
+        assert_eq!(asd.data.serial_number, "0123456789");
+        let out = serde_json::to_value(&asd).unwrap();
+        assert!(out
+            .get("ietf-voucher-request-prm:agent-signed-data")
+            .is_none());
+        assert_eq!(out["serial-number"], "0123456789");
+        // Anything else is still refused.
+        let other = serde_json::json!({"other:agent-signed-data": {"serial-number": "1"}});
+        assert!(serde_json::from_value::<AgentSignedData>(other).is_err());
     }
 }

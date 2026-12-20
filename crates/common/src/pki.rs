@@ -114,6 +114,24 @@ pub fn idevid_issuer(idevid_der: &[u8]) -> Result<Vec<u8>, ServerError> {
     Ok(aki)
 }
 
+/// Whether a received 'idevid-issuer' value names the IDevID `idevid_der`. Besides the
+/// AuthorityKeyIdentifier extnValue contents that [`idevid_issuer`] computes, the same value
+/// wrapped in its OCTET STRING (tag 0x04 and length) is accepted: rfc8366bis section 6.3 asks
+/// for "the 'extnValue' OCTET STRING", and the examples in draft-ietf-anima-brski-prm-23
+/// (Figure 54) and draft-ietf-anima-jws-voucher-16 (Figure 5) encode it with that wrapper.
+pub fn idevid_issuer_matches(value: &[u8], idevid_der: &[u8]) -> Result<bool, ServerError> {
+    let own = idevid_issuer(idevid_der)?;
+    if value == own.as_slice() {
+        return Ok(true);
+    }
+    // DER OCTET STRING header for the short AKI values of IDevIDs (contents under 128 bytes).
+    Ok(own.len() < 0x80
+        && value.len() == own.len() + 2
+        && value[0] == 0x04
+        && usize::from(value[1]) == own.len()
+        && value[2..] == own[..])
+}
+
 /// The domainID that identifies a domain in the MASA audit-log (RFC 8995 section 5.8.2): the
 /// pinned-domain-cert's SubjectKeyIdentifier, or the SHA-256 SPKI fingerprint (RFC 7469
 /// section 2.4) when it has none.
@@ -219,6 +237,26 @@ mod tests {
         let fallback = idevid_issuer(&ee.to_der().unwrap()).unwrap();
         assert_eq!(fallback.len(), 24);
         assert_eq!(&fallback[..4], &[0x30, 0x16, 0x80, 0x14]);
+    }
+
+    #[test]
+    fn idevid_issuer_matches_plain_and_octet_string_wrapped() {
+        let certs = example_certs::generate_certs();
+        let idevid = certs.pledge.0.der();
+        let own = idevid_issuer(idevid).unwrap();
+        assert!(idevid_issuer_matches(&own, idevid).unwrap());
+        let mut wrapped = vec![0x04, own.len() as u8];
+        wrapped.extend_from_slice(&own);
+        assert!(idevid_issuer_matches(&wrapped, idevid).unwrap());
+        // Wrong tag, wrong length or another IDevID's value do not match.
+        wrapped[0] = 0x03;
+        assert!(!idevid_issuer_matches(&wrapped, idevid).unwrap());
+        wrapped[0] = 0x04;
+        wrapped[1] += 1;
+        assert!(!idevid_issuer_matches(&wrapped, idevid).unwrap());
+        let other = idevid_issuer(certs.registrar.0.der()).unwrap();
+        assert!(!idevid_issuer_matches(&other, idevid).unwrap());
+        assert!(!idevid_issuer_matches(&own[1..], idevid).unwrap());
     }
 
     #[test]

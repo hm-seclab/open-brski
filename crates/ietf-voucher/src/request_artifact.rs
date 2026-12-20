@@ -9,7 +9,14 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
 pub struct VoucherRequestArtifact {
-    #[serde(rename = "ietf-voucher-request:voucher")]
+    /// The examples in draft-ietf-anima-brski-prm-23 Appendix A (Figures 53 and 54) use the
+    /// module name "ietf-voucher-request-prm:voucher", while its normative text (section 7.1.2.1)
+    /// and rfc8366bis use "ietf-voucher-request:voucher". The old name is accepted on input for
+    /// interoperability with implementations that follow the examples, and never emitted.
+    #[serde(
+        rename = "ietf-voucher-request:voucher",
+        alias = "ietf-voucher-request-prm:voucher"
+    )]
     pub details: VoucherRequestArtifactDetails,
 }
 
@@ -274,6 +281,17 @@ mod tests {
             .deref()
             .subject_alt_names()
             .is_some());
+    }
+
+    /// The module name of the brski-prm-23 Appendix A examples parses, but is never written.
+    #[test]
+    fn prm_example_module_name_is_accepted_on_input() {
+        let json = r#"{"ietf-voucher-request-prm:voucher": {"serial-number": "0123456789"}}"#;
+        let request = serde_json::from_str::<VoucherRequestArtifact>(json).unwrap();
+        assert_eq!(request.details.serial_number, "0123456789");
+        let out = serde_json::to_value(&request).unwrap();
+        assert!(out.get("ietf-voucher-request:voucher").is_some());
+        assert!(out.get("ietf-voucher-request-prm:voucher").is_none());
     }
 
     /// RFC 7951: every binary leaf is a base64 string in JSON and a byte string in CBOR;

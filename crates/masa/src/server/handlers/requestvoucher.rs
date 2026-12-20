@@ -20,8 +20,8 @@ use tracing::{event, Level};
 use crate::{parsed_config::ParsedConfig, server::server::ServerState};
 use brski_prm_artifacts::ietf_voucher::{agent_signed_data::AgentSignedData, assertion::Assertion};
 use common::pki::{
-    domain_id, has_extended_key_usage, idevid_issuer, public_key_der, subject_serial_number,
-    verify_chain, ID_KP_CMC_RA,
+    domain_id, has_extended_key_usage, idevid_issuer_matches, public_key_der,
+    subject_serial_number, verify_chain, ID_KP_CMC_RA,
 };
 use signeable_payload::signeable::verifying_context::BasicVeryingContext;
 
@@ -164,7 +164,7 @@ pub(crate) fn check_rvr(
         .ok_or_else(|| forbidden("PVR carries an empty certificate chain"))?;
     match &rvr.details.idevid_issuer {
         None => return Err(forbidden("RVR has no idevid-issuer")),
-        Some(issuer) if *issuer != idevid_issuer(idevid_der)? => {
+        Some(issuer) if !idevid_issuer_matches(issuer, idevid_der)? => {
             return Err(forbidden("RVR idevid-issuer does not match the IDevID"))
         }
         Some(_) => {}
@@ -242,6 +242,7 @@ mod tests {
     use brski_prm_artifacts::{
         ietf_voucher::request_artifact::VoucherRequestArtifactDetails, token_type::VoucherTokenType,
     };
+    use common::pki::idevid_issuer;
     use example_certs::OpensslTestCerts;
     use openssl::{
         pkey::{PKey, Private},
