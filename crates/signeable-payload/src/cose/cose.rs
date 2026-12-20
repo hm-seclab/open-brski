@@ -121,8 +121,8 @@ impl<T: Serialize + DeserializeOwned> SignerVerifyer<T> for CoseSignerVerifyer {
                 let chain_end = x5c.first().ok_or_else(|| verify_err("Empty x5c header"))?;
                 let cert = x509_cert::Certificate::from_der(chain_end)
                     .map_err(|_| verify_err("Can not parse x5c certificate"))?;
-                cert.tbs_certificate
-                    .subject_public_key_info
+                cert.tbs_certificate()
+                    .subject_public_key_info()
                     .to_der()
                     .map_err(|_| verify_err("Can not encode public key"))?
             }

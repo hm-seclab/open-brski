@@ -23,10 +23,10 @@ openssl = {version = "0.10.64", optional = true, features = ["vendored"]}
 chrono = { version = "0.4.37", features = ["serde", "now"] }
 readonly = "0.2.12"
 serde_json = { version = "1.0.115", optional = true }
-strum = { version = "0.26.2", features = ["derive"] }
-thiserror = "1.0.58"
+strum.workspace = true
+thiserror.workspace = true
 serde_with = { version = "3.8.1", features = ["base64"] }
-base64 = "0.22.1"
+base64.workspace = true
 cfg_eval = "0.1"
 signeable-payload.workspace = true
 

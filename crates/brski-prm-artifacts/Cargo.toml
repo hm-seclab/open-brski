@@ -18,13 +18,13 @@ json = ["serde_with"]
 [dependencies]
 serde = { version = "1.0.197", features = ["derive"] }
 chrono = { version = "0.4.37", features = ["serde", "now"] }
-strum = { version = "0.26.2", features = ["derive"] }
-thiserror = "1.0.58"
+strum.workspace = true
+thiserror.workspace = true
 serde_with = { version = "3.8.1", features = ["base64"], optional = true}
 ietf-voucher.workspace = true
 anyhow = "1.0"
 tracing = "0.1.40"
 signeable-payload.workspace = true
-base64 = "0.22.1"
+base64.workspace = true
 [dev-dependencies]
 example-certs = { path = "../example-certs" }
