@@ -145,24 +145,16 @@ pub fn transform_svr(args: TransformSvrArgs) -> Result<VoucherArtifact, SvrError
     let anchor = trust::parse(&args.vendor_trust_anchor).failing(Masa)?;
     trust::verify_chain(&anchor, &chain).failing(Masa)?;
 
-    // rfc8366bis: a pledge MUST ensure that its IDevID AKI matches the voucher's idevid-issuer.
-    let own_issuer_hex = (|| -> anyhow::Result<String> {
-        let own = trust::idevid_issuer(&trust::parse(&args.idevid_certificate)?)?;
-        if let Some(issuer) = &voucher.details.idevid_issuer {
-            anyhow::ensure!(
-                *issuer == own,
-                "Voucher idevid-issuer does not match the pledge's IDevID"
-            );
-        }
-        // The comparison is done here; ValidityCtx only asks whether the pledge has the value.
-        Ok(own.iter().map(|b| format!("{b:02x}")).collect())
-    })()
-    .failing(Voucher)?;
+    // rfc8366bis: a pledge MUST ensure that its IDevID AKI matches the voucher's idevid-issuer;
+    // ValidityCtx compares the bytes.
+    let own_issuer = trust::parse(&args.idevid_certificate)
+        .and_then(|c| trust::idevid_issuer(&c))
+        .failing(Voucher)?;
     voucher
         .verify(Some(ValidityCtx {
             serial: Some(&args.serial_number),
             nonce: args.nonce.as_deref(),
-            idevid_isser_kid: Some(&own_issuer_hex),
+            idevid_issuer: Some(&own_issuer),
         }))
         .failing(Voucher)?;
     // The pinned-domain-cert becomes the domain trust anchor; without it there is no domain.

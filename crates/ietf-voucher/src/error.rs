@@ -15,6 +15,8 @@ pub enum VoucherError {
     SerialMismatch,
     #[error("Voucher issuer kid required from pledge's IDevID certificate to check if it matches the voucher's issuer kid value")]
     IssuerKidRequired,
+    #[error("Voucher idevid-issuer does not match the pledge's IDevID")]
+    IssuerMismatch,
     #[error("Pledge needs to provide the nonce it sent during the bootstrap process to compare it to the nonce contained in the voucher")]
     NonceRequired,
     #[error("Voucher nonce does not match pledge nonce")]

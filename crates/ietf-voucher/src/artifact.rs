@@ -214,9 +214,14 @@ impl VoucherArtifactDetails {
             }
         }
 
-        // If the voucher artifact features an idevid issuer field, the pledge must provide the idevid issuer auth key id for verification. This key should be present in its IdevID certificate.
-        if self.idevid_issuer.is_some() && ctx.idevid_isser_kid.is_none() {
-            return Err(VoucherError::IssuerKidRequired);
+        // rfc8366bis: if the voucher carries idevid-issuer, the pledge MUST ensure that the
+        // authority key identifier of its IDevID matches it.
+        if let Some(issuer) = &self.idevid_issuer {
+            match ctx.idevid_issuer {
+                None => return Err(VoucherError::IssuerKidRequired),
+                Some(own) if own != issuer.as_slice() => return Err(VoucherError::IssuerMismatch),
+                Some(_) => {}
+            }
         }
 
         // We currently do not support revocation checks, so we can not honour a voucher that
@@ -333,7 +338,7 @@ mod tests {
 
         let res = voucher_artifact.verify(Some(ValidityCtx {
             serial: Some("JADA123456789"),
-            idevid_isser_kid: None,
+            idevid_issuer: None,
             nonce: None,
         }));
         assert!(res.is_err());
@@ -363,6 +368,39 @@ mod tests {
         let serialized = serde_json::to_string(&voucher).unwrap();
         assert!(!serialized.is_empty());
         assert!(serialized.contains("JADA123456789"));
+    }
+
+    /// rfc8366bis: the pledge MUST ensure that its IDevID AKI matches idevid-issuer.
+    #[test]
+    fn idevid_issuer_must_match_byte_for_byte() {
+        use example_certs::{generate_certs, OpensslTestCerts};
+
+        let certs: OpensslTestCerts = generate_certs().into();
+        let voucher = VoucherArtifact {
+            details: VoucherArtifactDetails {
+                serial_number: "JADA123456789".to_string(),
+                idevid_issuer: Some(b"issuer".to_vec()),
+                pinned_domain_cert: Some(certs.registrar_ca.0.into()),
+                ..Default::default()
+            },
+        };
+        let verify = |idevid_issuer: Option<&[u8]>| {
+            voucher.verify(Some(ValidityCtx {
+                serial: Some("JADA123456789"),
+                idevid_issuer,
+                nonce: None,
+            }))
+        };
+        assert!(verify(Some(b"issuer")).is_ok());
+        assert!(matches!(
+            verify(Some(b"other")),
+            Err(VoucherError::IssuerMismatch)
+        ));
+        assert!(matches!(
+            verify(Some(b"issue")),
+            Err(VoucherError::IssuerMismatch)
+        ));
+        assert!(matches!(verify(None), Err(VoucherError::IssuerKidRequired)));
     }
 
     fn cbor_get(value: &ciborium::Value, key: &str) -> ciborium::Value {
