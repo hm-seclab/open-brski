@@ -18,6 +18,25 @@ scripts/smoke-test.sh       # full bootstrap of a pledge with all four component
 
 CI runs all of these on every pull request, plus CodeQL and zizmor (workflow analysis).
 
+## Fuzzing
+
+`fuzz/` holds libFuzzer targets for every parser that sees bytes from the network: COSE and JWS
+verification, JSON and CBOR vouchers, the pledge's voucher check and both certificate chain
+checks. They need nightly and cargo-fuzz:
+
+```sh
+rustup toolchain install nightly --profile minimal
+cargo install cargo-fuzz --locked
+cargo +nightly fuzz list
+mkdir -p fuzz/corpus/transform_svr   # new inputs land here, fuzz/seeds/ stays as committed
+cargo +nightly fuzz run transform_svr fuzz/corpus/transform_svr fuzz/seeds/transform_svr -- -max_total_time=60
+```
+
+`fuzz/seeds/` holds valid inputs signed with the fixed certificates in `fuzz/fixtures/`; both
+are written by `cargo run --example gen_fixtures` in `fuzz/`. A crash is saved under
+`fuzz/artifacts/<target>/` and replays with `cargo +nightly fuzz run <target> <file>`. The
+`Fuzz` workflow runs each target for five minutes every night.
+
 ## Changes to verification code
 
 open-brski exists to show how the trust decisions of BRSKI are made. A change that touches
