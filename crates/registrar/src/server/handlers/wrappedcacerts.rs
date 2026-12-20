@@ -44,7 +44,7 @@ pub async fn handle_wrappedcacerts(
         x5bag: vec![ca_certificates.clone().into()],
     };
 
-    let requested_signature_type = PlainTokenType::from_content_type(accept);
+    let requested_signature_type = PlainTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
     let response = CaCertsResponse::new(
         response_payload,
         [registrar_ldevid_certs.clone()],
@@ -53,7 +53,7 @@ pub async fn handle_wrappedcacerts(
 
     let unsigned_response: Unsigned<CaCerts> = response.try_into()?;
 
-    let requested_token_type = PlainTokenType::from_content_type(accept);
+    let requested_token_type = PlainTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
 
     let signer = requested_token_type.signature_type().get_sv::<CaCerts>()?;
 

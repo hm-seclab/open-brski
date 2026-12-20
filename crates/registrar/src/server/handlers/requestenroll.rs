@@ -43,7 +43,7 @@ pub async fn handle_requestenroll(
         .to_str()
         .map_err(|_| ServerError::BadRequest)?;
 
-    let token_type = PlainTokenType::from_content_type(content_type);
+    let token_type = PlainTokenType::from_content_type(content_type).ok_or(ServerError::UnsupportedMediaType)?;
 
     let accept = headers
         .get(ACCEPT)

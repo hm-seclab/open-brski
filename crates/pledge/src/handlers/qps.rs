@@ -33,28 +33,35 @@ pub async fn handle_qps(
     event!(Level::INFO, "Received qps request");
     event!(Level::DEBUG, "Headers: {:#?}", headers);
 
-    // TODO make sure content type and accept match
     let content_type = headers
         .get(CONTENT_TYPE)
         .ok_or(ServerError::BadRequest)?
         .to_str()?;
+    let token_type =
+        PlainTokenType::from_content_type(content_type).ok_or(ServerError::UnsupportedMediaType)?;
 
+    // The status is signed in the request's format, so that is the only one we can answer in.
     let accept = headers
         .get(ACCEPT)
         .ok_or(ServerError::BadRequest)?
         .to_str()?;
+    if accept != content_type {
+        return Err(ServerError::NotAcceptible);
+    }
 
     let pledge_idevid_cert = state.read().await.config.idevid_certificate.clone();
     let plege_idevid_key = state.read().await.config.idevid_privkey.clone();
 
     let args = pledge_lib::qps::TransformQpsArgs {
-        token_type: PlainTokenType::from_content_type(content_type),
+        token_type,
         raw_status_query: bytes.to_vec(),
         pledge_idevid_chain: vec![pledge_idevid_cert.into()],
         pledge_idevid_key: plege_idevid_key,
     };
 
-    let res = pledge_lib::qps::transform_qps(args)?;
+    // Failing to parse the query is the client's fault, not ours.
+    let res = pledge_lib::qps::transform_qps(args)
+        .map_err(|e| ServerError::BadRequestWithReason(e.to_string()))?;
 
     Ok(res)
 }

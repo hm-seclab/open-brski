@@ -45,7 +45,7 @@ pub async fn handle_ser(
         .map_err(|_| ServerError::BadRequest)?;
     // Verification needs to be taking place later
 
-    let requested_token_type = PlainTokenType::from_content_type(accept);
+    let requested_token_type = PlainTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
 
     event!(Level::INFO, "Parsing received LDEVID certificate");
 

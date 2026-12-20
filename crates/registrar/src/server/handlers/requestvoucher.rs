@@ -62,7 +62,7 @@ pub async fn handle_requestvoucher(
     event!(Level::INFO, "Parsing signed PVR from body");
     let signed_pvr: RawSigned<VoucherRequest> = RawSigned::from(bytes.to_vec());
 
-    let token_type = VoucherTokenType::from_content_type(content_type);
+    let token_type = VoucherTokenType::from_content_type(content_type).ok_or(ServerError::UnsupportedMediaType)?;
     info!("Token Type from content type: {:#?}", token_type);
 
     let verifyer = token_type.signature_type().get_sv::<VoucherRequest>()?;
@@ -96,7 +96,7 @@ pub async fn handle_requestvoucher(
     rvr_vra.details.agent_provided_proximity_registrar_cert =
         pvr_vra.details.agent_provided_proximity_registrar_cert;
 
-    let requested_token_type = VoucherTokenType::from_content_type(accept);
+    let requested_token_type = VoucherTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
 
     let rvr = RegistrarVoucherRequestResponse::new(
         rvr_vra,

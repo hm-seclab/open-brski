@@ -88,7 +88,7 @@ pub async fn handle_tpvr(
     let args: TransformTpvrArgs = TransformTpvrArgs {
         trigger: payload,
         serial_number: cloned_state.config.config.idev_id.clone(),
-        requested_token_type: VoucherTokenType::from_content_type(accept),
+        requested_token_type: VoucherTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?,
         pledge_idevid_chain: [state.read().await.config.idevid_certificate.clone().into()].to_vec(),
         pledge_idevid_key: cloned_state.config.idevid_privkey.clone(),
     };

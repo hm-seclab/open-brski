@@ -40,7 +40,7 @@ pub async fn handle_requestvoucher(
         .map_err(|_| ServerError::BadRequest)?;
     // parse the rvr
 
-    let token_type = TokenType::from_content_type(accept);
+    let token_type = TokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
 
     let verifyer = token_type.signature_type().get_sv::<VoucherRequest>()?;
 
@@ -76,7 +76,7 @@ pub async fn handle_requestvoucher(
         details: voucher_details,
     };
 
-    let requested_voucher_token_type = VoucherTokenType::from_content_type(accept);
+    let requested_voucher_token_type = VoucherTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
 
     let issued_voucher = IssuedVoucher::try_new(
         voucher_artifact,

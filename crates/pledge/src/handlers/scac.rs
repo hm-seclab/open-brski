@@ -39,7 +39,7 @@ pub async fn handle_scac(
 
     // Verification needs to be taking place later
 
-    let token_type = PlainTokenType::from_content_type(content_type);
+    let token_type = PlainTokenType::from_content_type(content_type).ok_or(ServerError::UnsupportedMediaType)?;
 
     let signed_cacerts: RawSigned<CaCerts> = RawSigned::new(bytes.to_vec());
     event!(Level::INFO, "Decoding WrappedCaCerts");

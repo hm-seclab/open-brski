@@ -57,13 +57,15 @@ impl TokenType {
         }
     }
 
-    pub fn from_content_type(content_type: &str) -> Self {
+    /// `None` for media types this crate does not handle. The value usually comes from a
+    /// request header, so this must not panic.
+    pub fn from_content_type(content_type: &str) -> Option<Self> {
         match content_type {
-            JWS_VOUCHER => TokenType::Voucher(VoucherTokenType::JWS),
-            COSE_VOUCHER => TokenType::Voucher(VoucherTokenType::COSE),
-            JOSE => TokenType::Plain(PlainTokenType::JOSE),
-            COSE => TokenType::Plain(PlainTokenType::COSE),
-            _ => panic!("Unsupported content type: {}", content_type),
+            JWS_VOUCHER => Some(TokenType::Voucher(VoucherTokenType::JWS)),
+            COSE_VOUCHER => Some(TokenType::Voucher(VoucherTokenType::COSE)),
+            JOSE => Some(TokenType::Plain(PlainTokenType::JOSE)),
+            COSE => Some(TokenType::Plain(PlainTokenType::COSE)),
+            _ => None,
         }
     }
 }
@@ -96,11 +98,13 @@ impl VoucherTokenType {
         }
     }
 
-    pub fn from_content_type(content_type: &str) -> Self {
+    /// `None` for media types this crate does not handle. The value usually comes from a
+    /// request header, so this must not panic.
+    pub fn from_content_type(content_type: &str) -> Option<Self> {
         match content_type {
-            JWS_VOUCHER => VoucherTokenType::JWS,
-            COSE_VOUCHER => VoucherTokenType::COSE,
-            _ => panic!("Unsupported content type: {}", content_type),
+            JWS_VOUCHER => Some(VoucherTokenType::JWS),
+            COSE_VOUCHER => Some(VoucherTokenType::COSE),
+            _ => None,
         }
     }
 }
@@ -133,11 +137,13 @@ impl PlainTokenType {
         }
     }
 
-    pub fn from_content_type(content_type: &str) -> Self {
+    /// `None` for media types this crate does not handle. The value usually comes from a
+    /// request header, so this must not panic.
+    pub fn from_content_type(content_type: &str) -> Option<Self> {
         match content_type {
-            JOSE => PlainTokenType::JOSE,
-            COSE => PlainTokenType::COSE,
-            _ => panic!("Unsupported content type: {}", content_type),
+            JOSE => Some(PlainTokenType::JOSE),
+            COSE => Some(PlainTokenType::COSE),
+            _ => None,
         }
     }
 }
