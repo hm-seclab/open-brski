@@ -44,7 +44,7 @@ async fn main() -> anyhow::Result<(), AppError> {
     };
 
     if tasks.len() == 1 {
-        let _ = tasks.pop().unwrap().await?;
+        tasks.pop().unwrap().await?;
     } else {
         let _ = futures::future::join_all(tasks).await;
     }

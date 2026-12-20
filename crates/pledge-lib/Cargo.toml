@@ -21,3 +21,6 @@ signeable-payload.workspace = true
 [dev-dependencies]
 example-certs.workspace = true
 rcgen.workspace = true
+
+[lints]
+workspace = true

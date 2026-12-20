@@ -26,6 +26,8 @@ pub fn get_config() -> anyhow::Result<Config, AppError> {
 }
 
 #[cfg(test)]
+// figment::Jail closures must return figment::Error, which is large.
+#[allow(clippy::result_large_err)]
 mod tests {
     use super::*;
 

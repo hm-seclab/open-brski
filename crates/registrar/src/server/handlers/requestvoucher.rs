@@ -107,7 +107,7 @@ pub async fn handle_requestvoucher(
     let rvr = RegistrarVoucherRequestResponse::new(
         rvr_vra,
         [state.config.registrar_certificate.clone()],
-        requested_token_type.clone(),
+        requested_token_type,
     );
 
     event!(Level::INFO, "Built RVR");
@@ -131,7 +131,7 @@ pub async fn handle_requestvoucher(
     let mut headers = HeaderSet::new();
     headers.set_algorithm(Algorithm::ES256.to_string(), true);
 
-    headers.set_x509_certificate_chain(&vec![reg_cert_x509], true);
+    headers.set_x509_certificate_chain(&[reg_cert_x509], true);
     headers.set_content_type(accept, false);
 
     let sig_adder = requested_token_type.signature_type().get_sigadder()?;
@@ -159,7 +159,10 @@ pub(crate) fn check_pvr(
     let forbidden = |msg: &str| ServerError::Forbidden(msg.to_string());
 
     // 1. The PVR is signed by an IDevID from the trusted manufacturer.
-    let idevid = verify_chain(&[config.idevid_ca_certificate.clone()], pvr_chain)?;
+    let idevid = verify_chain(
+        std::slice::from_ref(&config.idevid_ca_certificate),
+        pvr_chain,
+    )?;
     if subject_serial_number(&idevid)? != pvr.details.serial_number {
         return Err(forbidden("PVR serial-number does not match the IDevID"));
     }

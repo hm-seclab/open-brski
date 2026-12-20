@@ -36,3 +36,6 @@ tracing-forest = { version = "0.3", features = ["ansi", "tokio"] }
 [[bin]]
 name = "open-brski"
 path = "src/main.rs"
+
+[lints]
+workspace = true

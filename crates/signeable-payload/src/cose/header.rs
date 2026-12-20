@@ -115,14 +115,12 @@ fn into_header_set(header: coset::Header, header_set: &mut HeaderSet, protection
         header_set.set_key_id(kid, protection);
     }
 
-    if let Some((_, x5u)) = header
+    if let Some((_, Value::Text(x5u))) = header
         .rest
         .iter()
         .find(|(key, _)| key == &coset::Label::Int(coset::iana::HeaderParameter::X5U.to_i64()))
     {
-        if let Value::Text(x5u) = x5u {
-            header_set.set_x509_url(x5u, protection);
-        }
+        header_set.set_x509_url(x5u, protection);
     }
 
     if let Some((_, x5c)) = header
@@ -146,13 +144,11 @@ fn into_header_set(header: coset::Header, header_set: &mut HeaderSet, protection
         }
     }
 
-    if let Some((_, x5t)) = header
+    if let Some((_, Value::Bytes(x5t))) = header
         .rest
         .iter()
         .find(|(key, _)| key == &coset::Label::Int(coset::iana::HeaderParameter::X5T.to_i64()))
     {
-        if let Value::Bytes(x5t) = x5t {
-            header_set.set_x509_certificate_sha1_thumbprint(x5t.clone(), protection);
-        }
+        header_set.set_x509_certificate_sha1_thumbprint(x5t.clone(), protection);
     }
 }

@@ -110,8 +110,8 @@ mod tests {
         let (evil_ca, evil_key) = cert("ca", None);
         let (evil_ee, _) = cert("ee", Some((&evil_ca, &evil_key)));
 
-        assert!(verify_chain(&[ca.clone()], &[ee.to_der().unwrap()]).is_ok());
-        assert!(verify_chain(&[ca.clone()], &[evil_ee.to_der().unwrap()]).is_err());
+        assert!(verify_chain(std::slice::from_ref(&ca), &[ee.to_der().unwrap()]).is_ok());
+        assert!(verify_chain(std::slice::from_ref(&ca), &[evil_ee.to_der().unwrap()]).is_err());
         // Shipping the attacker's own CA as intermediate must not help.
         let chain = [evil_ee.to_der().unwrap(), evil_ca.to_der().unwrap()];
         assert!(verify_chain(&[ca], &chain).is_err());
@@ -123,7 +123,7 @@ mod tests {
         let (ca, ca_key) = cert("ca", None);
         let (ee, _) = cert("ee", Some((&ca, &ca_key)));
         let (other, _) = cert("other", Some((&ca, &ca_key)));
-        assert!(verify_chain(&[ee.clone()], &[ee.to_der().unwrap()]).is_ok());
+        assert!(verify_chain(std::slice::from_ref(&ee), &[ee.to_der().unwrap()]).is_ok());
         assert!(verify_chain(&[ee], &[other.to_der().unwrap()]).is_err());
     }
 }

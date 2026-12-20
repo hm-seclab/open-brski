@@ -14,7 +14,6 @@ use serde_with::serde_as;
 #[cfg_attr(feature = "json", serde_as)]
 #[derive(Serialize, Deserialize, Debug, Clone, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
-
 pub struct VoucherRequestTrigger {
     /// base-64 encoded registrar EE TLS certificate
     #[cfg_attr(feature = "json", serde_as(as = "Base64"))]

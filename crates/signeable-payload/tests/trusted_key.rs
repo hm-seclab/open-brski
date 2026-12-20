@@ -19,7 +19,7 @@ fn sign_as_attacker(sig: SignatureType) -> Vec<u8> {
     let (cert, key) = certs.registrar_agent;
     let mut header = HeaderSet::new();
     header.set_algorithm("ES256", true);
-    header.set_x509_certificate_chain(&vec![cert.der().to_vec()], true);
+    header.set_x509_certificate_chain(&[cert.der().to_vec()], true);
     Unsigned::new(PAYLOAD.to_string(), header)
         .into_signeable_boxed(sig.get_sv().unwrap())
         .sign(key.serialize_der(), BasicSigningContext::new())

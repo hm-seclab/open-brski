@@ -10,3 +10,6 @@ openssl = ["dep:openssl"]
 rcgen.workspace = true
 time = "0.3.36"
 openssl = { workspace = true, optional = true }
+
+[lints]
+workspace = true

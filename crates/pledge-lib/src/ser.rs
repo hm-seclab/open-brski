@@ -29,7 +29,7 @@ pub struct TransformSerResult {
 pub fn transform_ser(args: TransformSerArgs) -> Result<TransformSerResult> {
     event!(Level::INFO, "Building enroll status");
     let anchor = trust::parse(&args.domain_trust_anchor)?;
-    let ldevid = trust::verify_chain(&anchor, &[args.raw_ldevid_cert.clone()])?;
+    let ldevid = trust::verify_chain(&anchor, std::slice::from_ref(&args.raw_ldevid_cert))?;
     anyhow::ensure!(
         trust::subject_serial_number(&ldevid)? == args.serial_number,
         "LDevID is for a different pledge"

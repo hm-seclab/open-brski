@@ -18,7 +18,7 @@ impl TryFrom<PledgeEnrollRequestResponse> for Unsigned<PledgeEnrollRequest> {
             signeable_payload::algorithm::Algorithm::ES256.to_string(),
             true,
         );
-        header_set.set_critical(&["created-on"].to_vec());
+        header_set.set_critical(["created-on"].as_ref());
         header_set.set_content_type(value.signature_type.as_content_type(), false);
         header_set.set_claim(
             "created-on",

@@ -51,7 +51,7 @@ impl PledgeCommunicator for HTTPCommunicator {
             )));
         }
 
-        if let None = response.headers().get(CONTENT_TYPE) {
+        if response.headers().get(CONTENT_TYPE).is_none() {
             return Err(ServerError::BadResponse(
                 "No content type in response".to_string(),
             ));
@@ -159,7 +159,7 @@ impl PledgeCommunicator for HTTPCommunicator {
         if !response.status().is_success() {
             return Err(ServerError::BadResponse(format!(
                 "Sending Voucher to pledge failed - Status: {}",
-                response.status().to_string()
+                response.status()
             )));
         }
 
@@ -326,7 +326,7 @@ impl PledgeCommunicator for HTTPCommunicator {
         if !response.status().is_success() {
             return Err(ServerError::BadResponse(format!(
                 "Sending pledge info request to pledge failed, reason: {}",
-                response.status().to_string()
+                response.status()
             )));
         }
 

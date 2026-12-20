@@ -23,3 +23,6 @@ reqwest.workspace = true
 tracing.workspace = true
 serde_json.workspace = true
 signeable-payload.workspace = true
+
+[lints]
+workspace = true

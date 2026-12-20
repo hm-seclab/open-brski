@@ -21,7 +21,7 @@ pub async fn send_enroll_response_to_pledge(
         .send_enroll_response(response_str.to_vec(), pledge.clone())
         .await?;
 
-    let raw_signed: RawSigned<PledgeEnrollStatus> = RawSigned::new(response.into());
+    let raw_signed: RawSigned<PledgeEnrollStatus> = RawSigned::new(response);
 
     Ok(raw_signed)
 }

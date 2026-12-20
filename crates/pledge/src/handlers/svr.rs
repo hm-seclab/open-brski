@@ -44,7 +44,7 @@ pub async fn handle_svr(
 
     let config = state.read().await.config.clone();
     let args: TransformSvrArgs = TransformSvrArgs {
-        token_type: token_type.clone(),
+        token_type,
         raw_issued_voucher: bytes.to_vec(),
         vendor_trust_anchor: config.vendor_ca_certificate.into(),
         serial_number: config.config.idev_id,

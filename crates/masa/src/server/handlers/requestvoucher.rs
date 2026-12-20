@@ -64,14 +64,15 @@ pub async fn handle_requestvoucher(
     let pvr = check_rvr(&state.config, &token_type, &rvr, &rvr_chain)?;
 
     event!(Level::INFO, "Building voucher");
-    let mut voucher_details = VoucherArtifactDetails::default();
-
     // Everything the voucher states comes from the pledge-signed PVR.
-    voucher_details.assertion = pvr.details.assertion;
-    voucher_details.serial_number = pvr.details.serial_number;
-    voucher_details.nonce = pvr.details.nonce;
-    voucher_details.created_on = Some(chrono::Utc::now());
-    voucher_details.pinned_domain_cert = pvr.details.agent_provided_proximity_registrar_cert;
+    let voucher_details = VoucherArtifactDetails {
+        assertion: pvr.details.assertion,
+        serial_number: pvr.details.serial_number,
+        nonce: pvr.details.nonce,
+        created_on: Some(chrono::Utc::now()),
+        pinned_domain_cert: pvr.details.agent_provided_proximity_registrar_cert,
+        ..Default::default()
+    };
 
     let voucher_artifact = VoucherArtifact {
         details: voucher_details,
@@ -83,7 +84,7 @@ pub async fn handle_requestvoucher(
     let issued_voucher = IssuedVoucher::try_new(
         voucher_artifact,
         [state.config.masa_certificate.clone().to_der()?],
-        requested_voucher_token_type.clone(),
+        requested_voucher_token_type,
     )?;
 
     event!(Level::INFO, "Built Voucher");
@@ -130,7 +131,7 @@ pub(crate) fn check_rvr(
         .headers()
         .x509_certificate_chain()
         .ok_or_else(|| forbidden("PVR carries no x5c certificate chain"))?;
-    let idevid = verify_chain(&[config.ca_certificate.clone()], &pvr_chain)?;
+    let idevid = verify_chain(std::slice::from_ref(&config.ca_certificate), &pvr_chain)?;
 
     // 2. Registrar, PVR and IDevID all name the same pledge, and the nonce is the pledge's.
     let serial = subject_serial_number(&idevid)?;
@@ -201,7 +202,7 @@ mod tests {
             Some(s.certs.registrar_ca.0.clone().into());
         let mut header = HeaderSet::new();
         header.set_algorithm("ES256", true);
-        header.set_x509_certificate_chain(&vec![idevid.0.to_der().unwrap()], true);
+        header.set_x509_certificate_chain(&[idevid.0.to_der().unwrap()], true);
         Unsigned::new(VoucherRequest { details }, header)
             .into_signeable_boxed(COSE.signature_type().get_sv().unwrap())
             .sign(

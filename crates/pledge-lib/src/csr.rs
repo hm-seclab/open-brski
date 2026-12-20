@@ -30,7 +30,7 @@ pub fn create_csr(privkey: impl AsRef<[u8]>) -> X509Req {
     info!("Building subject");
     let subj_str = "CN=common_name,C=DE,ST=Bavaria,L=Munich,O=University of Applied Sciences Munich,OU=Department of Computer Science";
     info!("Subject: {:?}", subj_str);
-    let subject = Name::from_str(&subj_str).unwrap();
+    let subject = Name::from_str(subj_str).unwrap();
 
     info!("Building CSR");
     let builder = RequestBuilder::new(subject).unwrap();
@@ -44,6 +44,5 @@ pub fn create_csr(privkey: impl AsRef<[u8]>) -> X509Req {
     let mut buf = vec![];
     csr.encode_to_vec(&mut buf).unwrap();
 
-    let req = X509Req::try_from(buf).unwrap();
-    req
+    X509Req::try_from(buf).unwrap()
 }

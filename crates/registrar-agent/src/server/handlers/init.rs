@@ -92,9 +92,9 @@ async fn get_bootstrapping_objects(
         client::get_wrappedcacerts_from_registrar(&state.config, &state.client, pledge).await?;
 
     Ok(BootstrappingObjects {
-        issued_voucher: issued_voucher,
+        issued_voucher,
         signed_cert: rer_response,
-        wrapped_cacerts: wrapped_cacerts,
+        wrapped_cacerts,
     })
 }
 

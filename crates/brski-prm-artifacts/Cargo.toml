@@ -27,3 +27,6 @@ signeable-payload.workspace = true
 base64.workspace = true
 [dev-dependencies]
 example-certs = { path = "../example-certs" }
+
+[lints]
+workspace = true

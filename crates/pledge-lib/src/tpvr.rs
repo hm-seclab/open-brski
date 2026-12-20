@@ -20,7 +20,7 @@ pub fn transform_tpvr(args: TransformTpvrArgs) -> anyhow::Result<Signed<VoucherR
     let pvr_response = brski_prm_artifacts::pvr::response::PledgeVoucherRequestResponse::new(
         voucher_request,
         args.pledge_idevid_chain,
-        args.requested_token_type.clone(),
+        args.requested_token_type,
     );
 
     info!("Built tPVR response");
@@ -67,12 +67,9 @@ fn create_voucher_requst(args: CreateVoucherRequestArgs) -> VoucherRequest {
     voucher_request_details.assertion = Some(requested_assertion);
     voucher_request_details.agent_provided_proximity_registrar_cert =
         Some(args.trigger.agent_signed_proximity_cert);
-    voucher_request_details.agent_signed_data = Some(args.trigger.agent_signed_data.into());
+    voucher_request_details.agent_signed_data = Some(args.trigger.agent_signed_data);
 
-    let voucher_request =
-        brski_prm_artifacts::ietf_voucher::request_artifact::VoucherRequestArtifact {
-            details: voucher_request_details,
-        };
-
-    voucher_request
+    brski_prm_artifacts::ietf_voucher::request_artifact::VoucherRequestArtifact {
+        details: voucher_request_details,
+    }
 }

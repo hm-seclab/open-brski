@@ -24,14 +24,8 @@ use crate::{
 
 use super::alg::{match_algorithm, match_cose_algorithm_to_ring};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct CoseSignerVerifyer {}
-
-impl Default for CoseSignerVerifyer {
-    fn default() -> Self {
-        CoseSignerVerifyer {}
-    }
-}
 
 impl CoseSignerVerifyer {
     pub fn new() -> Self {
@@ -58,10 +52,10 @@ impl<T: Serialize + DeserializeOwned> SignerVerifyer<T> for CoseSignerVerifyer {
         let rng = ring::rand::SystemRandom::new();
         let key = ring::signature::EcdsaKeyPair::from_pkcs8(
             match_algorithm(ctx.get_algorithm()),
-            privkey.as_ref(),
+            privkey,
             &rng,
         )
-        .map_err(|e| anyhow!("Failed to create key pair, reason: {}", e.to_string()))?;
+        .map_err(|e| anyhow!("Failed to create key pair, reason: {}", e))?;
 
         let sign1 = coset::CoseSign1Builder::new()
             .protected(protected)
@@ -244,7 +238,7 @@ mod tests {
         let (cert, key) = certs.pledge;
 
         header.set_algorithm("ES256", false);
-        header.set_x509_certificate_chain(&vec![cert.der()], false);
+        header.set_x509_certificate_chain(&[cert.der()], false);
 
         let privkey = key.serialize_der();
         let ctx = crate::signeable::signing_context::BasicSigningContext::new();

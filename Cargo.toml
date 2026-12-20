@@ -4,6 +4,10 @@
 members = ["crates/*"]
 resolver = "2"
 
+[workspace.lints.clippy]
+# The crates use the server/server.rs layout throughout.
+module_inception = "allow"
+
 [workspace.package]
 version = "0.1.0"
 edition = "2021"

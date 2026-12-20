@@ -36,3 +36,6 @@ x509-cert.workspace = true
 [dev-dependencies]
 example-certs = { path = "../example-certs" }
 rcgen.workspace = true
+
+[lints]
+workspace = true

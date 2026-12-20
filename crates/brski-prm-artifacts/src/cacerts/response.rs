@@ -19,7 +19,7 @@ impl TryFrom<CaCertsResponse> for Unsigned<CaCerts> {
             signeable_payload::algorithm::Algorithm::ES256.to_string(),
             true,
         );
-        header_set.set_critical(&vec!["created-on"]);
+        header_set.set_critical(&["created-on"]);
         header_set.set_content_type(value.signature_type.as_content_type(), false);
         header_set.set_claim(
             "created-on",

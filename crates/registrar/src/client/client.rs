@@ -49,7 +49,7 @@ pub async fn get_voucher_from_masa(
     if !response.status().is_success() {
         return Err(ServerError::BadResponse(format!(
             "Sending RVR to MASA failed with Status: {}",
-            response.status().to_string()
+            response.status()
         )));
     }
 

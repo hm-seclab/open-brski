@@ -23,3 +23,6 @@ signeable-payload.workspace = true
 openssl = {workspace = true, optional = true }
 [dev-dependencies]
 example-certs = { workspace = true, features = ["openssl"] }
+
+[lints]
+workspace = true

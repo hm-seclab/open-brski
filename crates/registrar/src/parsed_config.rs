@@ -52,9 +52,11 @@ pub(crate) fn parse_config(config: RegistrarConfig) -> anyhow::Result<ParsedConf
     let idevid_ca_certificate = X509::from_pem(&unparsed_idevid_ca)?;
 
     // The registrar trusts agent-signed-data only from this agent, so it must belong to the domain.
-    common::pki::verify_chain(&[ca_certificate.clone()], &[reg_agt_ee_cert.to_der()?]).map_err(
-        |e| anyhow!("Registrar-agent certificate is not issued by the registrar CA: {e}"),
-    )?;
+    common::pki::verify_chain(
+        std::slice::from_ref(&ca_certificate),
+        &[reg_agt_ee_cert.to_der()?],
+    )
+    .map_err(|e| anyhow!("Registrar-agent certificate is not issued by the registrar CA: {e}"))?;
 
     Ok(ParsedConfig {
         config,

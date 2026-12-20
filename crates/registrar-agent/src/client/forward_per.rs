@@ -95,7 +95,7 @@ pub async fn send_per_to_registrar(
         certificate
     );
 
-    let res = rer::response::RegistrarEnrollRequestResponse(certificate.into());
+    let res = rer::response::RegistrarEnrollRequestResponse(certificate);
 
     Ok(res)
 }

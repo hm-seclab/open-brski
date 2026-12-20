@@ -29,12 +29,14 @@ fn voucher(
     serial: &str,
     domain: &rcgen::Certificate,
 ) -> Vec<u8> {
-    let mut details = VoucherArtifactDetails::default();
-    details.serial_number = serial.to_string();
-    details.pinned_domain_cert = Some(x509(domain));
+    let details = VoucherArtifactDetails {
+        serial_number: serial.to_string(),
+        pinned_domain_cert: Some(x509(domain)),
+        ..Default::default()
+    };
     let mut header = HeaderSet::new();
     header.set_algorithm("ES256", true);
-    header.set_x509_certificate_chain(&vec![masa.0.der().to_vec()], true);
+    header.set_x509_certificate_chain(&[masa.0.der().to_vec()], true);
     Unsigned::new(VoucherArtifact { details }, header)
         .into_signeable_boxed(VoucherTokenType::COSE.signature_type().get_sv().unwrap())
         .sign(masa.1.serialize_der(), BasicSigningContext::new())

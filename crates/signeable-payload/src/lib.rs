@@ -18,17 +18,12 @@ pub type DefaultSignerVerifyer = jws::JoseSignerVerifyer;
 #[cfg(all(feature = "cose", not(feature = "jws")))]
 pub type DefaultSignerVerifyer = cose::CoseSignerVerifyer;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub enum SignatureType {
+    #[default]
     None,
     JWS,
     COSE,
-}
-
-impl Default for SignatureType {
-    fn default() -> Self {
-        SignatureType::None
-    }
 }
 
 impl SignatureType {

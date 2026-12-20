@@ -49,3 +49,9 @@ impl BasicSigningContext {
         }
     }
 }
+
+impl Default for BasicSigningContext {
+    fn default() -> Self {
+        Self::new()
+    }
+}

@@ -88,8 +88,7 @@ pub async fn handle_tpvr(
         pledge_idevid_key: cloned_state.config.idevid_privkey.clone(),
     };
 
-    let signed = transform_tpvr(args).map_err(|e| ServerError::InternalError(e));
-    signed
+    transform_tpvr(args).map_err(ServerError::InternalError)
 }
 
 #[cfg(test)]

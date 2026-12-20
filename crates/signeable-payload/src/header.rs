@@ -16,6 +16,12 @@ pub struct HeaderSet {
     pub(crate) unprotected: Map<String, Value>,
 }
 
+impl Default for HeaderSet {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl HeaderSet {
     /// Return a JwsHeader instance.
     pub fn new() -> Self {
@@ -47,7 +53,7 @@ impl HeaderSet {
     /// Return the value for algorithm header claim (alg).
     pub fn algorithm(&self) -> Option<&str> {
         match self.claim("alg") {
-            Some(Value::String(val)) => Some(&val),
+            Some(Value::String(val)) => Some(val),
             _ => None,
         }
     }
@@ -91,7 +97,7 @@ impl HeaderSet {
     /// # Arguments
     ///
     /// * `values` - X.509 certificate chain
-    pub fn set_x509_certificate_chain(&mut self, values: &Vec<impl AsRef<[u8]>>, protection: bool) {
+    pub fn set_x509_certificate_chain(&mut self, values: &[impl AsRef<[u8]>], protection: bool) {
         let key = "x5c";
         let vec = values
             .iter()
@@ -151,10 +157,7 @@ impl HeaderSet {
     /// Return the value for X.509 certificate SHA-1 thumbprint header claim (x5t).
     pub fn x509_certificate_sha1_thumbprint(&self) -> Option<Vec<u8>> {
         match self.claim("x5t") {
-            Some(Value::String(val)) => match BASE64_URL_SAFE_NO_PAD.decode(val) {
-                Ok(val2) => Some(val2),
-                Err(_) => None,
-            },
+            Some(Value::String(val)) => BASE64_URL_SAFE_NO_PAD.decode(val).ok(),
             _ => None,
         }
     }
@@ -184,10 +187,7 @@ impl HeaderSet {
     /// Return the value for X.509 certificate SHA-256 thumbprint header claim (x5t#S256).
     pub fn x509_certificate_sha256_thumbprint(&self) -> Option<Vec<u8>> {
         match self.claim("x5t#S256") {
-            Some(Value::String(val)) => match BASE64_URL_SAFE_NO_PAD.decode(val) {
-                Ok(val2) => Some(val2),
-                Err(_) => None,
-            },
+            Some(Value::String(val)) => BASE64_URL_SAFE_NO_PAD.decode(val).ok(),
             _ => None,
         }
     }
@@ -275,7 +275,7 @@ impl HeaderSet {
     /// # Arguments
     ///
     /// * `values` - critical claim names
-    pub fn set_critical(&mut self, values: &Vec<impl AsRef<str>>) {
+    pub fn set_critical(&mut self, values: &[impl AsRef<str>]) {
         let key = "crit";
         let vec = values
             .iter()
@@ -368,10 +368,7 @@ impl HeaderSet {
     /// Return the value for nonce header claim (nonce).
     pub fn nonce(&self) -> Option<Vec<u8>> {
         match self.claim("nonce") {
-            Some(Value::String(val)) => match BASE64_URL_SAFE_NO_PAD.decode(val) {
-                Ok(val2) => Some(val2),
-                Err(_) => None,
-            },
+            Some(Value::String(val)) => BASE64_URL_SAFE_NO_PAD.decode(val).ok(),
             _ => None,
         }
     }

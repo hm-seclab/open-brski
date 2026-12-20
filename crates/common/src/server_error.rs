@@ -60,7 +60,9 @@ pub enum ServerError {
 impl IntoResponse for ServerError {
     fn into_response(self) -> Response {
         event!(tracing::Level::ERROR, error = %self);
-        self.source().map(|e| info!("Caused by: {}", e));
+        if let Some(e) = self.source() {
+            info!("Caused by: {}", e);
+        }
 
         let status = match self {
             Self::BadRequest => axum::http::StatusCode::BAD_REQUEST,

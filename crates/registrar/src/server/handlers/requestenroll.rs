@@ -71,7 +71,10 @@ pub async fn handle_requestenroll(
             .ok_or(ServerError::BadRequestWithReason(
                 "PER carries no x5c certificate chain".to_string(),
             ))?;
-    let idevid = verify_chain(&[state.config.idevid_ca_certificate.clone()], &per_chain)?;
+    let idevid = verify_chain(
+        std::slice::from_ref(&state.config.idevid_ca_certificate),
+        &per_chain,
+    )?;
     let serial = subject_serial_number(&idevid)?;
 
     let csr: X509Req = decoded.payload().csr.p10_csr.clone();
