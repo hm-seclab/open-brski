@@ -1,7 +1,7 @@
 [package]
 name = "esp32"
 version = "0.1.0"
-authors = ["jkrieger <julian.krieger@hm.edu>"]
+authors = ["Julian Krieger"]
 edition = "2021"
 resolver = "2"
 rust-version = "1.77"
