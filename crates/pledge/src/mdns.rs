@@ -7,8 +7,8 @@
 //!
 //! Which addresses are advertised follows the listen address: on an unspecified address
 //! (`0.0.0.0`, `::`) all addresses of the matching interfaces, kept up to date; on a specific
-//! address only that address, and only on its interface. The default bind address `127.0.0.1`
-//! therefore advertises on loopback only, which other hosts never see.
+//! address only that address, and the responder uses only its interface. The default bind
+//! address `127.0.0.1` therefore advertises on loopback only, which other hosts never see.
 
 use std::net::SocketAddr;
 
@@ -52,6 +52,12 @@ pub fn advertise_on_port(
     let info = service_info(serial, listen)?;
     let fullname = info.get_fullname().to_owned();
     let daemon = ServiceDaemon::new_with_port(mdns_port).context("Cannot start mDNS responder")?;
+    if !listen.ip().is_unspecified() {
+        // The responder otherwise joins the group on every interface and reads what arrives
+        // there, although it answers on one only.
+        daemon.disable_interface(IfKind::All)?;
+        daemon.enable_interface(IfKind::Addr(listen.ip()))?;
+    }
     daemon
         .register(info)
         .with_context(|| format!("Cannot advertise {fullname}"))?;
@@ -166,6 +172,27 @@ mod tests {
         let info = service_info("serial", "0.0.0.0:3002".parse().unwrap()).unwrap();
         assert!(info.get_addresses().is_empty());
         assert!(info.is_addr_auto());
+    }
+
+    /// The names of the interfaces the responder behind `advertisement` uses.
+    fn interfaces(advertisement: &Advertisement) -> Vec<String> {
+        match advertisement.daemon.status().unwrap().recv().unwrap() {
+            mdns_sd::DaemonStatus::Running(state) => state
+                .enabled_intfs()
+                .iter()
+                .map(|i| i.name().to_owned())
+                .collect(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn responder_for_a_specific_address_uses_its_interface_only() {
+        let listen = "127.0.0.1:3002".parse().unwrap();
+        let advertisement = advertise_on_port("serial", listen, 5456).unwrap();
+        let names = interfaces(&advertisement);
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert!(names[0].starts_with("lo"), "{names:?}");
     }
 
     #[test]

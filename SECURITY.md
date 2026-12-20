@@ -66,8 +66,6 @@ Not vulnerabilities, because they are documented design limits (see
   used up.
 - The MASA does not tie the TLS client certificate to the signer of the RVR: one pinned
   registrar can pass on another registrar's complete, signed request.
-- The pledge's mDNS responder joins every interface, also when the pledge is bound to one
-  address; only its own records are limited to that address.
 - The servers limit request size, duration, requests in flight and the time to send a header,
   but not the number of open connections.
 - Code under `experimental/` (ESP32 pledge, Android registrar-agent) is unmaintained and not built
@@ -298,6 +296,8 @@ advertise any serial number at any address, or answer for a real pledge.
 - Advertising reveals the pledge's serial number to the link (BRSKI-PRM section 12.4). The
   pledge answers browses as well as queries for its own name; `mdns_advertise = false` turns
   both off. With the default `bind_address` of `127.0.0.1` it announces itself on loopback only.
+  A pledge bound to one address runs its responder on the interface of that address alone and
+  reads no mDNS packets from the others.
 
 #### Operator → registrar-agent (`/init`, plain HTTP)
 
