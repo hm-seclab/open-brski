@@ -45,7 +45,7 @@ pub async fn start(config: RegistrarAgentConfig) -> anyhow::Result<JoinHandle<()
     event!(Level::INFO, "Starting Server on {:?}", address);
 
     let server_handle = tokio::spawn(async {
-        if let Err(e) = axum::serve(listener, app).await {
+        if let Err(e) = common::tls::serve(listener, app).await {
             event!(Level::ERROR, "Registrar-agent server stopped: {e}");
         }
     });

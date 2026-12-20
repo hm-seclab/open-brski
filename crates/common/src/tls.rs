@@ -147,10 +147,14 @@ pub fn server_config(
         provider: provider.clone(),
     });
     let (chain, key) = identity.clone_parts();
-    let config = rustls::ServerConfig::builder_with_provider(provider)
+    let mut config = rustls::ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_client_cert_verifier(verifier)
         .with_single_cert(chain, key)?;
+    // No session resumption: a resumed session carries the client certificate of the first
+    // handshake and is not checked again, also not for its validity period.
+    config.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
+    config.send_tls13_tickets = 0;
     Ok(Arc::new(config))
 }
 
@@ -172,6 +176,8 @@ pub fn http_client(
         .with_client_auth_cert(chain, key)?;
     Ok(reqwest::Client::builder()
         .tls_backend_preconfigured(config)
+        // The peers are named by configuration; a proxy from the environment is not one.
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
@@ -179,9 +185,13 @@ pub fn http_client(
 }
 
 /// HTTP client for the pledge, which has no TLS endpoint in BRSKI-PRM: all its artifacts are
-/// signed objects. Never use it for registrar or MASA.
+/// signed objects. Never use it for registrar or MASA. Redirects are not followed: nothing
+/// authenticates the pledge's address, and whoever answers there could send the agent, with
+/// the bodies of its requests, to any host the agent reaches.
 pub fn plain_http_client() -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
         .build()?)
@@ -194,20 +204,93 @@ pub fn listen_address(bind_address: &str, port: &str) -> Result<SocketAddr> {
         .with_context(|| format!("Invalid listen address {bind_address} port {port}"))
 }
 
+/// How long a peer may take to send a request header. Without a limit, connections that send
+/// nothing stay open and use up the file descriptors.
+const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
+
 pub async fn serve_tls(
     address: SocketAddr,
     app: Router,
     config: Arc<rustls::ServerConfig>,
 ) -> std::io::Result<()> {
     let config = axum_server::tls_rustls::RustlsConfig::from_config(config);
-    axum_server::bind_rustls(address, config)
-        .serve(app.into_make_service())
-        .await
+    let mut server = axum_server::bind_rustls(address, config);
+    server
+        .http_builder()
+        .http1()
+        .header_read_timeout(HEADER_READ_TIMEOUT);
+    server.serve(app.into_make_service()).await
+}
+
+/// Serves plain HTTP, for the pledge and the agent's local trigger interface.
+pub async fn serve(listener: tokio::net::TcpListener, app: Router) -> std::io::Result<()> {
+    serve_with(listener, app, HEADER_READ_TIMEOUT).await
+}
+
+async fn serve_with(
+    listener: tokio::net::TcpListener,
+    app: Router,
+    header_read_timeout: Duration,
+) -> std::io::Result<()> {
+    let mut server = axum_server::from_tcp(listener.into_std()?)?;
+    server
+        .http_builder()
+        .http1()
+        .header_read_timeout(header_read_timeout);
+    server.serve(app.into_make_service()).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn local_server(app: Router, header_read_timeout: Duration) -> SocketAddr {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(serve_with(listener, app, header_read_timeout));
+        address
+    }
+
+    #[tokio::test]
+    async fn plain_client_does_not_follow_redirects() {
+        use axum::{response::Redirect, routing::get};
+        let app = Router::new()
+            .route("/", get(|| async { Redirect::temporary("/elsewhere") }))
+            .route("/elsewhere", get(|| async { "followed" }));
+        let address = local_server(app, HEADER_READ_TIMEOUT).await;
+        let response = plain_http_client()
+            .unwrap()
+            .get(format!("http://{address}/"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::TEMPORARY_REDIRECT);
+    }
+
+    #[tokio::test]
+    async fn silent_connection_is_closed() {
+        use tokio::io::AsyncReadExt;
+        let address = local_server(Router::new(), Duration::from_millis(100)).await;
+        let mut silent = tokio::net::TcpStream::connect(address).await.unwrap();
+        let mut answer = Vec::new();
+        // The server gives up on the header and closes; without the limit this read hangs.
+        tokio::time::timeout(Duration::from_secs(5), silent.read_to_end(&mut answer))
+            .await
+            .expect("connection stays open")
+            .unwrap();
+    }
+
+    #[test]
+    fn server_offers_no_session_resumption() {
+        let c = example_certs::generate_certs();
+        let identity = Identity {
+            chain: vec![der(&c.vendor)],
+            key: PrivateKeyDer::try_from(c.vendor.1.serialize_der()).unwrap(),
+        };
+        let config = server_config(&identity, vec![der(&c.registrar)]).unwrap();
+        assert_eq!(config.send_tls13_tickets, 0);
+        assert!(!config.session_storage.can_cache());
+    }
 
     fn der(cert: &(rcgen::Certificate, rcgen::KeyPair)) -> CertificateDer<'static> {
         cert.0.der().clone()

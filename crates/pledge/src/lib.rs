@@ -37,7 +37,7 @@ pub async fn start(config: PledgeConfig) -> anyhow::Result<JoinHandle<()>, AppEr
 
     let server_handle = tokio::spawn(async move {
         let _advertisement = advertisement;
-        if let Err(e) = axum::serve(listener, app).await {
+        if let Err(e) = common::tls::serve(listener, app).await {
             event!(Level::ERROR, "Pledge server stopped: {e}");
         }
     });
