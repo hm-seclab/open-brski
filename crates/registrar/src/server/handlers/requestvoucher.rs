@@ -122,6 +122,12 @@ pub async fn handle_requestvoucher(
         client::get_voucher_from_masa(&masa_url, signed_rvr, requested_token_type, &state.client)
             .await
             .map_err(masa_error)?;
+    check_voucher(
+        &state.config,
+        requested_token_type,
+        issued_voucher.data(),
+        &pvr_vra,
+    )?;
 
     // RFC 8995 section 5.8, BRSKI-PRM section 7.9: the registrar SHOULD fetch the audit-log.
     // This is done right after the voucher, with the same RVR, so a voucher the MASA did not
@@ -182,6 +188,48 @@ pub async fn handle_requestvoucher(
     event!(Level::INFO, "Returning issued voucher");
 
     Ok(issued_voucher)
+}
+
+/// Checks what the MASA answered before the pledge is accepted and the voucher countersigned:
+/// it must be a voucher for this pledge and this request, and it must pin this domain. The
+/// registrar's signature tells the pledge that the domain wants it (BRSKI-PRM section 7.3.6), so
+/// it must not go onto a voucher for someone else's domain, or onto anything a 2xx carries.
+///
+/// The MASA's own signature is checked for integrity only. Who the MASA is, TLS decided, and
+/// the pledge checks the signature against its manufacturer's trust anchor.
+pub(crate) fn check_voucher(
+    config: &ParsedConfig,
+    token_type: VoucherTokenType,
+    raw_voucher: Vec<u8>,
+    pvr: &VoucherRequest,
+) -> Result<(), ServerError> {
+    let unusable = |reason: &str| ServerError::BadGateway(format!("MASA voucher {reason}"));
+    let voucher = RawSigned::<VoucherArtifact>::new(raw_voucher)
+        .into_verifyable_boxed(token_type.signature_type().get_sv()?)
+        .verify(None)
+        .map_err(|_| unusable("does not verify"))?;
+    let voucher = &voucher.payload().details;
+    if voucher.serial_number != pvr.details.serial_number {
+        return Err(unusable("is for another pledge"));
+    }
+    if voucher.nonce != pvr.details.nonce {
+        return Err(unusable("does not carry the nonce of the request"));
+    }
+    let pinned = voucher
+        .pinned_domain_cert
+        .as_ref()
+        .ok_or_else(|| unusable("has no pinned-domain-cert"))?;
+    let pinned = openssl::x509::X509::from_der(pinned.as_ref())
+        .map_err(|_| unusable("has a malformed pinned-domain-cert"))?;
+    verify_chain(
+        std::slice::from_ref(&pinned),
+        &[
+            config.registrar_certificate.to_der()?,
+            config.ca_certificate.to_der()?,
+        ],
+    )
+    .map_err(|_| unusable("pins another domain"))?;
+    Ok(())
 }
 
 /// The RVR for a checked PVR (BRSKI-PRM section 7.3.4.1). `raw_pvr` is the PVR as received,
@@ -767,6 +815,63 @@ mod tests {
                 ),
                 "{accept:?}: {res:?}"
             );
+        }
+    }
+
+    fn masa_voucher(
+        s: &Setup,
+        serial: &str,
+        nonce: &[u8],
+        pinned: &openssl::x509::X509,
+    ) -> Vec<u8> {
+        use brski_prm_artifacts::{
+            ietf_voucher::artifact::VoucherArtifactDetails, issued_voucher::IssuedVoucher,
+        };
+        let details = VoucherArtifactDetails {
+            serial_number: serial.to_string(),
+            nonce: Some(nonce.to_vec()),
+            created_on: Some(chrono::Utc::now()),
+            pinned_domain_cert: Some(pinned.clone().into()),
+            ..Default::default()
+        };
+        let voucher = IssuedVoucher::try_new(
+            VoucherArtifact { details },
+            [s.certs.vendor.0.to_der().unwrap()],
+            VoucherTokenType::COSE,
+        )
+        .unwrap();
+        let unsigned: Unsigned<VoucherArtifact> = voucher.try_into().unwrap();
+        unsigned
+            .into_signeable_boxed(VoucherTokenType::COSE.signature_type().get_sv().unwrap())
+            .sign(
+                s.certs.vendor.1.private_key_to_pkcs8().unwrap(),
+                BasicSigningContext::new(),
+            )
+            .unwrap()
+            .data()
+    }
+
+    #[test]
+    fn accepts_only_a_masa_voucher_for_this_pledge_request_and_domain() {
+        let s = setup();
+        let mut pvr = pvr(&s);
+        pvr.details.nonce = Some(b"0123456789abcdef".to_vec());
+        let check = |voucher| check_voucher(&s.config, VoucherTokenType::COSE, voucher, &pvr);
+        let own = &s.certs.registrar_ca.0;
+        let nonce = b"0123456789abcdef";
+
+        check(masa_voucher(&s, SERIAL, nonce, own)).unwrap();
+        // The registrar's own certificate pinned is this domain too.
+        check(masa_voucher(&s, SERIAL, nonce, &s.certs.registrar.0)).unwrap();
+
+        for unusable in [
+            masa_voucher(&s, "another-pledge", nonce, own),
+            masa_voucher(&s, SERIAL, b"another-nonce-16", own),
+            masa_voucher(&s, SERIAL, nonce, &s.attacker.registrar_ca.0),
+            masa_voucher(&s, SERIAL, nonce, &s.certs.registrar_agent.0),
+            b"{}".to_vec(),
+        ] {
+            assert!(matches!(check(unusable), Err(ServerError::BadGateway(_))));
         }
     }
 
