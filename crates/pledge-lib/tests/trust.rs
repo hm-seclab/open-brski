@@ -144,6 +144,25 @@ fn rejects_voucher_signer_that_is_an_idevid() {
 }
 
 #[test]
+fn rejects_cose_voucher_pinning_another_domain_than_the_trigger_showed() {
+    // BRSKI-PRM section 7.6, step 3, needs no countersignature, so it holds for COSE too.
+    let c = example_certs::generate_certs();
+    let evil = example_certs::generate_certs();
+    let args = |shown: &rcgen::Certificate| TransformSvrArgs {
+        raw_issued_voucher: voucher(&c.vendor, SERIAL, &c.registrar_ca.0),
+        token_type: VoucherTokenType::COSE,
+        vendor_trust_anchor: x509(&c.masa_ca.0),
+        serial_number: SERIAL.to_string(),
+        nonce: Some(NONCE.to_vec()),
+        registrar_cert: Some(x509(shown)),
+        idevid_certificate: x509(&c.pledge.0),
+    };
+    transform_svr(args(&c.registrar.0)).unwrap();
+    let err = transform_svr(args(&evil.registrar.0)).unwrap_err();
+    assert_eq!(err.failure, VoucherFailure::Registrar);
+}
+
+#[test]
 fn accepts_voucher_naming_the_pledges_idevid_issuer() {
     let c = example_certs::generate_certs();
     let own = trust::idevid_issuer(&trust::parse(c.pledge.0.der()).unwrap()).unwrap();
@@ -362,6 +381,67 @@ fn rejects_certificates_issued_by_an_end_entity() {
     let forged = ldevid(&pledge_key, SERIAL, &c.registrar);
     let chain = [forged, c.registrar.0.der().to_vec()];
     assert!(trust::verify_chain(&trust::parse(c.registrar_ca.0.der()).unwrap(), &chain).is_err());
+}
+
+/// A certificate for a fresh key, issued by `issuer`.
+fn issue(
+    params: CertificateParams,
+    issuer: &(rcgen::Certificate, KeyPair),
+) -> (rcgen::Certificate, KeyPair) {
+    let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let issuer = rcgen::Issuer::from_ca_cert_der(issuer.0.der(), &issuer.1).unwrap();
+    (params.signed_by(&key, &issuer).unwrap(), key)
+}
+
+fn ca_params(path_len: Option<u8>) -> CertificateParams {
+    let mut params = CertificateParams::new(vec![]).unwrap();
+    params.distinguished_name.push(DnType::CommonName, "ca");
+    params.is_ca = rcgen::IsCa::Ca(match path_len {
+        Some(n) => rcgen::BasicConstraints::Constrained(n),
+        None => rcgen::BasicConstraints::Unconstrained,
+    });
+    params
+}
+
+#[test]
+fn enforces_the_path_length_of_a_ca() {
+    // RFC 5280 section 4.2.1.9: a CA with pathLenConstraint 0 issues end entities only.
+    let c = example_certs::generate_certs();
+    let anchor = trust::parse(c.registrar_ca.0.der()).unwrap();
+    let constrained = issue(ca_params(Some(0)), &c.registrar_ca);
+    let below = issue(ca_params(None), &constrained);
+    let ee = |ca| issue(CertificateParams::new(vec![]).unwrap(), ca).0;
+    let der = |cert: &rcgen::Certificate| cert.der().to_vec();
+
+    let direct = [der(&ee(&constrained)), der(&constrained.0)];
+    trust::verify_chain(&anchor, &direct).unwrap();
+    let too_deep = [der(&ee(&below)), der(&below.0), der(&constrained.0)];
+    assert!(trust::verify_chain(&anchor, &too_deep).is_err());
+}
+
+#[test]
+fn rejects_unknown_critical_extension() {
+    // RFC 5280 section 4.2. Name constraints (2.5.29.30) are among the unsupported ones.
+    let c = example_certs::generate_certs();
+    let anchor = trust::parse(c.registrar_ca.0.der()).unwrap();
+    for critical in [false, true] {
+        let mut params = CertificateParams::new(vec![]).unwrap();
+        let mut extension =
+            rcgen::CustomExtension::from_oid_content(&[2, 5, 29, 30], vec![0x30, 0x00]);
+        extension.set_criticality(critical);
+        params.custom_extensions.push(extension);
+        let chain = [issue(params, &c.registrar_ca).0.der().to_vec()];
+        assert_eq!(trust::verify_chain(&anchor, &chain).is_err(), critical);
+    }
+}
+
+#[test]
+fn rejects_overlong_chain() {
+    let c = example_certs::generate_certs();
+    let anchor = trust::parse(c.registrar_ca.0.der()).unwrap();
+    let chain = vec![c.registrar.0.der().to_vec(); 9];
+    let err = trust::verify_chain(&anchor, &chain).unwrap_err();
+    assert!(err.to_string().contains("too long"), "{err}");
 }
 
 #[test]

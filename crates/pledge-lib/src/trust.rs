@@ -18,6 +18,16 @@ const ECDSA_WITH_SHA256: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.84
 const SERIAL_NUMBER: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.4.5");
 const AUTHORITY_KEY_IDENTIFIER: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.35");
 const ID_KP_CMC_RA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.3.28");
+/// The extensions this module evaluates or that need no evaluation here: basicConstraints,
+/// keyUsage, extendedKeyUsage, subjectAltName.
+const KNOWN_EXTENSIONS: [ObjectIdentifier; 4] = [
+    ObjectIdentifier::new_unwrap("2.5.29.19"),
+    ObjectIdentifier::new_unwrap("2.5.29.15"),
+    ObjectIdentifier::new_unwrap("2.5.29.37"),
+    ObjectIdentifier::new_unwrap("2.5.29.17"),
+];
+/// A longer path is no real PKI and only costs the pledge signature checks.
+const MAX_CHAIN: usize = 8;
 
 pub fn parse(der: impl AsRef<[u8]>) -> Result<Certificate> {
     Certificate::from_der(der.as_ref()).map_err(|e| anyhow!("Can not parse certificate: {e}"))
@@ -47,6 +57,32 @@ fn check_is_ca(issuer: &Certificate) -> Result<()> {
     {
         ensure!(usage.key_cert_sign(), "Issuer may not sign certificates");
     }
+    Ok(())
+}
+
+/// RFC 5280 section 4.2: a certificate with a critical extension that is not processed must be
+/// rejected. That includes name constraints, which the pledge can not enforce.
+fn check_critical_extensions(cert: &Certificate) -> Result<()> {
+    for extension in cert.tbs_certificate().extensions().into_iter().flatten() {
+        ensure!(
+            !extension.critical || KNOWN_EXTENSIONS.contains(&extension.extn_id),
+            "Unsupported critical extension"
+        );
+    }
+    Ok(())
+}
+
+/// RFC 5280 section 4.2.1.9: `issuer` allows at most pathLenConstraint CA certificates below it.
+fn check_path_len(issuer: &Certificate, cas_below: usize) -> Result<()> {
+    let constraint = issuer
+        .tbs_certificate()
+        .get_extension::<BasicConstraints>()
+        .map_err(|_| anyhow!("Malformed basicConstraints"))?
+        .and_then(|(_, bc)| bc.path_len_constraint);
+    ensure!(
+        constraint.is_none_or(|max| cas_below <= usize::from(max)),
+        "Certificate path is longer than its CA allows"
+    );
     Ok(())
 }
 
@@ -94,20 +130,25 @@ fn check_validity(_: &Certificate) -> Result<()> {
 /// Checks that `chain[0]` chains to `anchor` through `chain[1..]` and returns `chain[0]`. If the
 /// anchor is itself `chain[0]` (a pinned end-entity certificate), that is accepted too.
 pub fn verify_chain(anchor: &Certificate, chain: &[Vec<u8>]) -> Result<Certificate> {
+    ensure!(chain.len() <= MAX_CHAIN, "Certificate chain is too long");
     let certs = chain.iter().map(parse).collect::<Result<Vec<_>>>()?;
     let Some(ee) = certs.first() else {
         bail!("Empty certificate chain")
     };
+    check_validity(anchor)?;
     for cert in &certs {
         check_validity(cert)?;
+        check_critical_extensions(cert)?;
     }
     if ee == anchor {
         return Ok(ee.clone());
     }
-    for pair in certs.windows(2) {
+    for (cas_below, pair) in certs.windows(2).enumerate() {
         verify_issued_by(&pair[0], &pair[1])?;
+        check_path_len(&pair[1], cas_below)?;
     }
     verify_issued_by(certs.last().unwrap_or(ee), anchor)?;
+    check_path_len(anchor, certs.len() - 1)?;
     Ok(ee.clone())
 }
 
@@ -188,6 +229,7 @@ pub fn verify_ca_bag(
     ensure!(!certs.is_empty(), "Empty CA certificate bag");
     for cert in &certs {
         check_validity(cert)?;
+        check_critical_extensions(cert)?;
         check_is_ca(cert)?;
     }
     let mut linked = vec![pinned.clone()];

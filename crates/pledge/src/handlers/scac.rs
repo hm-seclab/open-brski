@@ -37,7 +37,7 @@ pub async fn handle_scac(
     let ca_certs = pledge_lib::scac::transform_scac(pledge_lib::scac::TransformScacArgs {
         token_type,
         raw_cacerts: bytes.to_vec(),
-        pinned_domain_cert: domain_trust_anchor,
+        pinned_domain_cert: domain_trust_anchor.clone(),
     })
     .map_err(|e| {
         // The details stay in the log; the response names only the failed check.
@@ -52,8 +52,15 @@ pub async fn handle_scac(
         }
     })?;
 
+    let mut state = state.write().await;
+    // A voucher of another domain may have been accepted since the anchor was read.
+    if state.trust_anchor.as_ref() != Some(&domain_trust_anchor) {
+        return Err(ServerError::Forbidden(
+            "The domain changed while the caCerts were checked".to_string(),
+        ));
+    }
     event!(Level::INFO, "Installing {} CA certificates", ca_certs.len());
-    state.write().await.cacerts = Some(ca_certs);
+    state.cacerts = Some(ca_certs);
 
     Ok(())
 }

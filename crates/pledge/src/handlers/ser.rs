@@ -45,7 +45,7 @@ pub async fn handle_ser(
     // BRSKI-PRM section 7.8: the LDevID must chain to the installed trust anchors. A rejected one
     // is reported in the eStatus, signed with the IDevID.
     let args: TransformSerArgs = TransformSerArgs {
-        domain_trust_anchors,
+        domain_trust_anchors: domain_trust_anchors.clone(),
         serial_number: config.config.idev_id.clone(),
         requested_token_type,
         raw_ldevid_cert: body_bytes.to_vec(),
@@ -56,6 +56,12 @@ pub async fn handle_ser(
     let transformed = transform_ser(args)?;
     {
         let mut state = state.write().await;
+        // A voucher of another domain may have been accepted since the anchors were read.
+        if state.domain_trust_anchors() != domain_trust_anchors {
+            return Err(ServerError::Forbidden(
+                "The domain changed while the certificate was checked".to_string(),
+            ));
+        }
         match transformed.ldevid_cert {
             Some(ldevid) => {
                 state.ldevid_cert = Some(ldevid);

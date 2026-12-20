@@ -21,10 +21,13 @@ impl LastKnownTime {
         }
     }
 
-    /// `created_on` advanced by the local time elapsed since it was received.
+    /// `created_on` advanced by the local time elapsed since it was received. The value comes
+    /// from an unauthenticated trigger, so it may be the largest date there is: no overflow.
     pub fn now(&self) -> DateTime<Utc> {
         let elapsed = chrono::Duration::from_std(self.received.elapsed()).unwrap_or_default();
-        self.created_on + elapsed
+        self.created_on
+            .checked_add_signed(elapsed)
+            .unwrap_or(DateTime::<Utc>::MAX_UTC)
     }
 }
 
@@ -54,5 +57,12 @@ mod tests {
         let now = time.now();
         assert!(now >= start + chrono::Duration::milliseconds(20), "{now}");
         assert!(now < start + chrono::Duration::seconds(60), "{now}");
+    }
+
+    #[test]
+    fn largest_date_does_not_overflow() {
+        let time = LastKnownTime::new(DateTime::<Utc>::MAX_UTC);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        assert_eq!(time.now(), DateTime::<Utc>::MAX_UTC);
     }
 }

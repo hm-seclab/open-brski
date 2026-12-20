@@ -23,8 +23,8 @@ pub struct TransformSvrArgs {
     /// pledges that accept nonceless vouchers, which can be replayed until they expire.
     pub nonce: Option<Vec<u8>>,
     /// The registrar certificate the agent gave the pledge in the PVR trigger. It must chain to
-    /// the pinned-domain-cert of a JWS voucher, which must carry a signature by a registrar
-    /// certificate of that domain.
+    /// the voucher's pinned-domain-cert. A JWS voucher needs it, and must carry a signature by a
+    /// registrar certificate of that domain.
     pub registrar_cert: Option<X509>,
     /// The pledge's own IDevID certificate. A voucher with 'idevid-issuer' must name its
     /// AuthorityKeyIdentifier (rfc8366bis section 6.3).
@@ -168,16 +168,20 @@ pub fn transform_svr(args: TransformSvrArgs) -> Result<VoucherArtifact, SvrError
         .ok_or_else(|| anyhow::anyhow!("Voucher has no pinned-domain-cert"))
         .failing(Voucher)?;
 
-    // BRSKI-PRM section 7.6, steps 3 and 4. Specified for JWS only.
-    if is_jws {
-        let domain = trust::parse(pinned).failing(Voucher)?;
-        // Step 3: the registrar certificate from the trigger belongs to the pinned domain.
-        let shown = args
-            .registrar_cert
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("No registrar certificate to check the voucher"))
-            .failing(Registrar)?;
+    let domain = trust::parse(pinned).failing(Voucher)?;
+    // BRSKI-PRM section 7.6, step 3: the registrar certificate from the trigger, which the
+    // pledge put into its voucher request, belongs to the domain the MASA pinned.
+    if let Some(shown) = &args.registrar_cert {
         trust::verify_chain(&domain, &[shown.as_ref().to_vec()]).failing(Registrar)?;
+    }
+    // Step 4, specified for JWS only.
+    if is_jws {
+        if args.registrar_cert.is_none() {
+            return Err(anyhow::anyhow!(
+                "No registrar certificate to check the voucher"
+            ))
+            .failing(Registrar);
+        }
         // Step 4: a registrar of the pinned domain signed the voucher, which proves that the
         // registrar behind the agent holds a key of the domain the MASA pinned. In a domain
         // with several registrars it need not be the one from the trigger.

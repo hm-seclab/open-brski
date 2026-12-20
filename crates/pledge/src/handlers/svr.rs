@@ -25,6 +25,12 @@ pub async fn handle_svr(
 
     let token_type = VoucherTokenType::from_content_type(content_type(&headers)?)
         .ok_or(ServerError::UnsupportedMediaType)?;
+    // The pledge takes vouchers in the format of its own voucher request only. The sender must
+    // not pick the format, and with it the checks: only JWS vouchers are countersigned.
+    let supported = state.read().await.config.pledge_info.supported_voucher_type;
+    if token_type.as_content_type() != supported.as_content_type() {
+        return Err(ServerError::UnsupportedMediaType);
+    }
 
     // Checked before the voucher is processed: a 406 must not leave it half accepted.
     let requested_token_type = requested_token_type(
@@ -91,7 +97,15 @@ async fn accept_voucher(
     let voucher = match pledge_lib::svr::transform_svr(args) {
         Ok(voucher) => voucher,
         Err(e) => {
-            state.write().await.bootstrap = BootstrapStatus::VoucherError;
+            // Only a pledge without a domain records the failure: a rejected voucher, which
+            // anyone can send, must not undo a bootstrap.
+            let mut state = state.write().await;
+            if matches!(
+                state.bootstrap,
+                BootstrapStatus::FactoryDefault | BootstrapStatus::VoucherError
+            ) {
+                state.bootstrap = BootstrapStatus::VoucherError;
+            }
             return Err(e);
         }
     };
@@ -134,7 +148,7 @@ mod tests {
             Request,
         },
     };
-    use brski_prm_artifacts::token_type::{PlainTokenType, JOSE, JWS_VOUCHER};
+    use brski_prm_artifacts::token_type::{PlainTokenType, COSE_VOUCHER, JOSE, JWS_VOUCHER};
     use signeable_payload::signeable::raw_signed::RawSigned;
     use tower::ServiceExt;
 
@@ -169,5 +183,65 @@ mod tests {
         let status = verified.payload();
         assert!(!status.status);
         assert_eq!(status.reason_context.pvs_details, "no-request");
+    }
+
+    #[tokio::test]
+    async fn voucher_in_another_format_than_the_pledges_is_415() {
+        // The test pledge speaks JWS. A COSE voucher would skip the countersignature check.
+        let response = get_test_app()
+            .await
+            .unwrap()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/.well-known/brski/svr")
+                    .header(CONTENT_TYPE, COSE_VOUCHER)
+                    .header(ACCEPT, JOSE)
+                    .body(Body::from("not a voucher"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::UNSUPPORTED_MEDIA_TYPE
+        );
+    }
+
+    #[tokio::test]
+    async fn rejected_voucher_does_not_undo_an_enrollment() {
+        let state = |bootstrap| {
+            std::sync::Arc::new(tokio::sync::RwLock::new(crate::server::State {
+                config: crate::util::test_config().unwrap(),
+                cacerts: None,
+                ldevid_cert: None,
+                trust_anchor: None,
+                pending_nonce: Some(b"nonce".to_vec()),
+                pending_registrar_cert: None,
+                last_known_time: None,
+                bootstrap,
+            }))
+        };
+        for (before, after) in [
+            (
+                BootstrapStatus::FactoryDefault,
+                BootstrapStatus::VoucherError,
+            ),
+            (
+                BootstrapStatus::EnrollSuccess,
+                BootstrapStatus::EnrollSuccess,
+            ),
+            (
+                BootstrapStatus::VoucherSuccess,
+                BootstrapStatus::VoucherSuccess,
+            ),
+        ] {
+            let state = state(before);
+            let garbage = b"not a voucher".to_vec();
+            assert!(accept_voucher(&state, VoucherTokenType::JWS, garbage)
+                .await
+                .is_err());
+            assert_eq!(state.read().await.bootstrap, after);
+        }
     }
 }
