@@ -1,20 +1,16 @@
-use axum::{
-    body::Body,
-    extract::State,
-    http::{
-        header::{ACCEPT, CONTENT_TYPE},
-        HeaderMap,
-    },
+use axum::{body::Body, extract::State, http::HeaderMap};
+use brski_prm_artifacts::status::{
+    enroll::status::PledgeEnrollStatus, pledge::status::BootstrapStatus,
 };
-use brski_prm_artifacts::{
-    status::{enroll::status::PledgeEnrollStatus, pledge::status::BootstrapStatus},
-    token_type::PlainTokenType,
+use common::{
+    server_error::ServerError,
+    util::{content_type, is_pkcs7},
 };
-use common::{server_error::ServerError, util::is_pkcs7};
 use pledge_lib::ser::{transform_ser, TransformSerArgs};
 use signeable_payload::signeable::signed::Signed;
 use tracing::{event, Level};
 
+use super::requested_token_type;
 use crate::server::ServerState;
 // We don't trust client's to supply just any base64 encoded data, so we parse it.
 #[tracing::instrument(target = "Pledge", skip(state, headers, body))]
@@ -27,23 +23,13 @@ pub async fn handle_ser(
     event!(tracing::Level::DEBUG, "Headers: {:#?}", headers);
     event!(tracing::Level::DEBUG, "Body: {:#?}", body);
 
-    let content_type = headers
-        .get(CONTENT_TYPE)
-        .ok_or(ServerError::BadRequest)?
-        .to_str()
-        .map_err(|_| ServerError::BadRequest)?;
+    // Section 7.8: application/pkcs7-mime; smime-type=certs-only.
+    is_pkcs7(content_type(&headers)?)?;
 
-    is_pkcs7(content_type)?;
-
-    let accept = headers
-        .get(ACCEPT)
-        .ok_or(ServerError::BadRequest)?
-        .to_str()
-        .map_err(|_| ServerError::BadRequest)?;
-    // Verification needs to be taking place later
-
-    let requested_token_type =
-        PlainTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
+    let requested_token_type = requested_token_type(
+        &headers,
+        &state.read().await.config.pledge_info.supported_token_type,
+    )?;
 
     event!(Level::INFO, "Parsing received LDEVID certificate");
 
@@ -93,8 +79,14 @@ pub async fn handle_ser(
 
 #[cfg(test)]
 mod tests {
-    use axum::{body::Body, http::Request};
-    use brski_prm_artifacts::token_type::{JOSE, PKCS7};
+    use axum::{
+        body::Body,
+        http::{
+            header::{ACCEPT, CONTENT_TYPE},
+            Request,
+        },
+    };
+    use brski_prm_artifacts::token_type::{PlainTokenType, JOSE, PKCS7};
     use signeable_payload::signeable::raw_signed::RawSigned;
     use tower::ServiceExt;
 

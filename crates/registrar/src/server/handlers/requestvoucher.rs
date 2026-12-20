@@ -1,11 +1,4 @@
-use axum::{
-    body::Bytes,
-    extract::State,
-    http::{
-        header::{ACCEPT, CONTENT_TYPE},
-        HeaderMap,
-    },
-};
+use axum::{body::Bytes, extract::State, http::HeaderMap};
 use brski_prm_artifacts::{
     ietf_voucher::{
         artifact::VoucherArtifact, pki::X509, request_artifact::VoucherRequestArtifact,
@@ -14,7 +7,10 @@ use brski_prm_artifacts::{
     rvr::response::RegistrarVoucherRequestResponse,
     token_type::VoucherTokenType,
 };
-use common::server_error::ServerError;
+use common::{
+    server_error::ServerError,
+    util::{accepted, content_type, signature_error},
+};
 use signeable_payload::{
     algorithm::Algorithm,
     header::HeaderSet,
@@ -42,32 +38,25 @@ pub async fn handle_requestvoucher(
 
     event!(Level::INFO, "Received requestvoucher request");
 
-    // TODO check if content_type and accept match
-    let content_type = headers
-        .get(CONTENT_TYPE)
-        .ok_or(ServerError::BadRequest)?
-        .to_str()
-        .map_err(|_| ServerError::BadRequestWithReason("Can not parse content type".to_string()))?;
+    let token_type = VoucherTokenType::from_content_type(content_type(&headers)?)
+        .ok_or(ServerError::UnsupportedMediaType)?;
+    info!("Token Type from content type: {:#?}", token_type);
 
-    let accept = headers
-        .get(ACCEPT)
-        .ok_or(ServerError::BadRequest)?
-        .to_str()
-        .map_err(|_| {
-            ServerError::BadRequestWithReason("Can not parse accept header".to_string())
-        })?;
+    // Sections 7.3.1 and 7.3.2: the voucher comes in the PVR's format, so that is the only one
+    // to accept; without Accept it is assumed.
+    accepted(&headers, &[token_type.as_content_type()])?;
+    let requested_token_type = token_type;
 
     event!(Level::INFO, "Parsing signed PVR from body");
     let signed_pvr: RawSigned<VoucherRequest> = RawSigned::from(bytes.to_vec());
 
-    let token_type = VoucherTokenType::from_content_type(content_type)
-        .ok_or(ServerError::UnsupportedMediaType)?;
-    info!("Token Type from content type: {:#?}", token_type);
-
     let verifyer = token_type.signature_type().get_sv::<VoucherRequest>()?;
 
     info!("Verifying signed PVR");
-    let decoded = signed_pvr.into_verifyable_boxed(verifyer).verify(None)?;
+    let decoded = signed_pvr
+        .into_verifyable_boxed(verifyer)
+        .verify(None)
+        .map_err(signature_error)?;
     let pvr_vra = decoded.payload().clone();
     let pvr_chain =
         decoded
@@ -91,9 +80,6 @@ pub async fn handle_requestvoucher(
 
     event!(Level::INFO, "Building RVR from PVR");
     let rvr_vra = build_rvr(&state.config, &pvr_vra, bytes.to_vec(), &pvr_chain)?;
-
-    let requested_token_type =
-        VoucherTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
 
     // x5c: our certificate and the domain CA that issued it; the MASA pins that CA.
     let rvr = RegistrarVoucherRequestResponse::new(
@@ -121,8 +107,9 @@ pub async fn handle_requestvoucher(
     let rvr_bytes = signed_rvr.data();
 
     event!(Level::INFO, "Sending raw signed RVR to MASA");
-    let issued_voucher =
-        client::get_voucher_from_masa(&state.config, signed_rvr, &state.client).await?;
+    let issued_voucher = client::get_voucher_from_masa(&state.config, signed_rvr, &state.client)
+        .await
+        .map_err(masa_error)?;
 
     // RFC 8995 section 5.8, BRSKI-PRM section 7.9: the registrar SHOULD fetch the audit-log.
     // This is done right after the voucher, with the same RVR, so a voucher the MASA did not
@@ -151,7 +138,7 @@ pub async fn handle_requestvoucher(
     headers.set_algorithm(Algorithm::ES256.to_string(), true);
 
     headers.set_x509_certificate_chain(&[reg_cert_x509], true);
-    headers.set_content_type(accept, false);
+    headers.set_content_type(requested_token_type.as_content_type(), false);
 
     // BRSKI-PRM section 7.3.6: the registrar MUST add its signature to the JWS voucher. No
     // countersigned format is specified for COSE, so a COSE voucher goes out as the MASA signed it.
@@ -173,7 +160,7 @@ pub async fn handle_requestvoucher(
         );
         // Only the content type is taken from this header set, for the response.
         let mut response_headers = HeaderSet::new();
-        response_headers.set_content_type(accept, false);
+        response_headers.set_content_type(requested_token_type.as_content_type(), false);
         issued_voucher.into_signed(response_headers)
     };
     event!(Level::INFO, "Returning issued voucher");
@@ -209,6 +196,19 @@ pub(crate) fn build_rvr(
     rvr_vra.details.agent_provided_proximity_registrar_cert =
         pvr.details.agent_provided_proximity_registrar_cert.clone();
     Ok(rvr_vra)
+}
+
+/// Section 7.3.2: 504 if the MASA timed out, 502 if it gave no usable answer (unreachable,
+/// error status, wrong media type).
+fn masa_error(e: ServerError) -> ServerError {
+    match e {
+        ServerError::ReqwestError(e) if e.is_timeout() => {
+            ServerError::GatewayTimeout(format!("MASA: {e}"))
+        }
+        ServerError::ReqwestError(e) => ServerError::BadGateway(format!("MASA: {e}")),
+        ServerError::BadResponse(reason) => ServerError::BadGateway(reason),
+        e => e,
+    }
 }
 
 /// The registrar's checks on a Pledge Voucher Request (RFC 8995 section 5.5, BRSKI-PRM).
@@ -439,5 +439,85 @@ mod tests {
         assert_eq!(issuer[0], 0x30);
         assert!(issuer.ends_with(&ski));
         assert_eq!(rvr.details.serial_number, SERIAL);
+    }
+
+    fn request_headers(content_type: Option<&str>, accept: Option<&str>) -> HeaderMap {
+        use axum::http::header::{ACCEPT, CONTENT_TYPE};
+        let mut h = HeaderMap::new();
+        if let Some(content_type) = content_type {
+            h.insert(CONTENT_TYPE, content_type.parse().unwrap());
+        }
+        if let Some(accept) = accept {
+            h.insert(ACCEPT, accept.parse().unwrap());
+        }
+        h
+    }
+
+    async fn request(headers: HeaderMap) -> Result<Signed<VoucherArtifact>, ServerError> {
+        let certs: OpensslTestCerts = example_certs::generate_certs().into();
+        let state = crate::server::server::test_support::state(&certs);
+        handle_requestvoucher(State(state), headers, Bytes::from_static(b"\xa0")).await
+    }
+
+    #[tokio::test]
+    async fn voucher_format_follows_the_pvr() {
+        let cose = Some("application/voucher+cose");
+        // Asking for the other format than the PVR's is 406, an unknown PVR type 415.
+        let res = request(request_headers(cose, Some("application/voucher-jws+json"))).await;
+        assert!(matches!(res, Err(ServerError::NotAcceptible)));
+        let res = request(request_headers(Some("application/json"), None)).await;
+        assert!(matches!(res, Err(ServerError::UnsupportedMediaType)));
+        let res = request(request_headers(None, cose)).await;
+        assert!(matches!(res, Err(ServerError::UnsupportedMediaType)));
+        // Missing Accept, wildcards or parameters get past the headers to the (broken) body.
+        for accept in [None, Some("*/*"), Some("Application/Voucher+COSE; q=0.5")] {
+            let res = request(request_headers(cose, accept)).await;
+            assert!(
+                !matches!(
+                    res,
+                    Err(ServerError::NotAcceptible | ServerError::UnsupportedMediaType)
+                ),
+                "{accept:?}: {res:?}"
+            );
+        }
+    }
+
+    /// Section 7.3.2: 502 for no usable MASA response, 504 for a MASA timeout.
+    #[tokio::test]
+    async fn masa_failures_are_gateway_errors() {
+        let refused = reqwest::Client::new()
+            .get("http://127.0.0.1:1/")
+            .send()
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            masa_error(refused.into()),
+            ServerError::BadGateway(_)
+        ));
+
+        // A MASA that accepts the connection but never answers.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _hold = tokio::spawn(async move {
+            let _conn = listener.accept().await;
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        });
+        let timeout = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_millis(100))
+            .build()
+            .unwrap()
+            .get(format!("http://{addr}/"))
+            .send()
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            masa_error(timeout.into()),
+            ServerError::GatewayTimeout(_)
+        ));
+
+        assert!(matches!(
+            masa_error(ServerError::BadResponse("403".to_string())),
+            ServerError::BadGateway(_)
+        ));
     }
 }

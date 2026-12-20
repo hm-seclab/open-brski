@@ -1,23 +1,17 @@
-use axum::{
-    body::Bytes,
-    extract::State,
-    http::{
-        header::{ACCEPT, CONTENT_TYPE},
-        HeaderMap,
-    },
-};
+use axum::{body::Bytes, extract::State, http::HeaderMap};
 use brski_prm_artifacts::{
     ietf_voucher::pki::X509,
     status::{pledge::status::BootstrapStatus, voucher::status::VoucherStatus},
-    token_type::{PlainTokenType, VoucherTokenType},
+    token_type::VoucherTokenType,
 };
-use common::server_error::ServerError;
+use common::{server_error::ServerError, util::content_type};
 use pledge_lib::svr::{
     voucher_success_status, SvrError, TransformSvrArgs, TransformVoucherStatusArgs, VoucherFailure,
 };
 use signeable_payload::signeable::signed::Signed;
 use tracing::{event, Level};
 
+use super::requested_token_type;
 use crate::server::ServerState;
 // We don't trust client's to supply just any base64 encoded data, so we parse it.
 #[tracing::instrument(target = "Pledge", skip(state, headers, bytes))]
@@ -29,23 +23,14 @@ pub async fn handle_svr(
     event!(tracing::Level::INFO, "Received svr request");
     event!(tracing::Level::DEBUG, "Headers: {:#?}", headers);
 
-    let content_type = headers
-        .get(CONTENT_TYPE)
-        .ok_or(ServerError::BadRequest)?
-        .to_str()
-        .map_err(|_| ServerError::BadRequest)?;
-
-    let token_type = VoucherTokenType::from_content_type(content_type)
+    let token_type = VoucherTokenType::from_content_type(content_type(&headers)?)
         .ok_or(ServerError::UnsupportedMediaType)?;
 
-    let accept = headers
-        .get(ACCEPT)
-        .ok_or(ServerError::BadRequest)?
-        .to_str()
-        .map_err(|_| ServerError::BadRequest)?;
-
-    let requested_token_type =
-        PlainTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
+    // Checked before the voucher is processed: a 406 must not leave it half accepted.
+    let requested_token_type = requested_token_type(
+        &headers,
+        &state.read().await.config.pledge_info.supported_token_type,
+    )?;
 
     // BRSKI-PRM section 7.6: a voucher the pledge can not verify is answered with a vStatus
     // reporting the failure, signed like every vStatus with the IDevID, in a 200 OK.
@@ -142,8 +127,14 @@ async fn accept_voucher(
 
 #[cfg(test)]
 mod tests {
-    use axum::{body::Body, http::Request};
-    use brski_prm_artifacts::token_type::{JOSE, JWS_VOUCHER};
+    use axum::{
+        body::Body,
+        http::{
+            header::{ACCEPT, CONTENT_TYPE},
+            Request,
+        },
+    };
+    use brski_prm_artifacts::token_type::{PlainTokenType, JOSE, JWS_VOUCHER};
     use signeable_payload::signeable::raw_signed::RawSigned;
     use tower::ServiceExt;
 

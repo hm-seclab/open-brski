@@ -1,16 +1,13 @@
-use axum::{
-    body::Bytes,
-    extract::State,
-    http::{
-        header::{ACCEPT, CONTENT_TYPE},
-        HeaderMap,
-    },
-};
+use axum::{body::Bytes, extract::State, http::HeaderMap};
 use brski_prm_artifacts::{
     ietf_voucher::VoucherRequest,
     token_type::{DataInterchangeFormat, VoucherTokenType},
 };
-use common::server_error::ServerError;
+use common::{
+    media_type::same_essence,
+    server_error::ServerError,
+    util::{accepted, content_type},
+};
 use signeable_payload::signeable::signed::Signed;
 use tracing::info;
 
@@ -25,10 +22,7 @@ pub async fn handle_tpvr(
 ) -> Result<Signed<VoucherRequest>, ServerError> {
     info!("Received tPVR request");
 
-    let content_type = headers
-        .get(CONTENT_TYPE)
-        .ok_or(ServerError::BadRequest)?
-        .to_str()?;
+    let content_type = content_type(&headers)?;
 
     let cloned_state = state.read().await.clone();
 
@@ -38,13 +32,24 @@ pub async fn handle_tpvr(
         .data_interchance_format
         .as_content_type();
 
-    if content_type != expected_content_type {
+    if !same_essence(content_type, expected_content_type) {
         info!(
             "Unsupported content type: Expected {}, Got {}",
             content_type, expected_content_type
         );
         return Err(ServerError::UnsupportedMediaType);
     }
+
+    // Section 7.1: without Accept the pledge assumes its voucher-request format; another
+    // type is 406.
+    let accept = accepted(
+        &headers,
+        &[cloned_state
+            .config
+            .pledge_info
+            .supported_voucher_type
+            .as_content_type()],
+    )?;
 
     let payload: brski_prm_artifacts::pvr::trigger::VoucherRequestTrigger =
         match cloned_state.config.pledge_info.data_interchance_format {
@@ -53,29 +58,6 @@ pub async fn handle_tpvr(
                 .map_err(|e| ServerError::InternalError(anyhow::anyhow!(e)))?,
         };
 
-    let accept = headers
-        .get(ACCEPT)
-        .ok_or(ServerError::BadRequest)?
-        .to_str()?;
-
-    if accept
-        != cloned_state
-            .config
-            .pledge_info
-            .supported_voucher_type
-            .as_content_type()
-    {
-        info!(
-            "Unsupported accept type: Expected {}, Got {}",
-            accept,
-            cloned_state
-                .config
-                .pledge_info
-                .supported_voucher_type
-                .as_content_type()
-        );
-        return Err(ServerError::UnsupportedMediaType);
-    }
     // at this point in time, we can not verify the PVR Trigger. We also can not verify the agent-signed-data in the PVR Trigger.
 
     info!("Building tPVR response");
@@ -100,4 +82,73 @@ pub async fn handle_tpvr(
 }
 
 #[cfg(test)]
-mod tests {}
+mod tests {
+    use axum::{
+        body::Body,
+        http::{
+            header::{ACCEPT, CONTENT_TYPE},
+            Request, StatusCode,
+        },
+        response::Response,
+    };
+    use signeable_payload::signeable::raw_signed::RawSigned;
+    use tower::util::ServiceExt;
+
+    use crate::util::get_test_app;
+
+    /// The test pledge speaks JSON with JWS. The pledge checks neither field of the trigger.
+    async fn tpvr(content_type: &str, accept: Option<&str>) -> Response {
+        let cert: example_certs::OpensslTestCerts = example_certs::generate_certs().into();
+        let trigger = brski_prm_artifacts::pvr::trigger::VoucherRequestTrigger {
+            agent_provided_proximity_registrar_cert: cert.registrar.0.into(),
+            agent_signed_data: RawSigned::new(b"{}".to_vec()),
+        };
+        let trigger = serde_json::to_string(&trigger).unwrap();
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/.well-known/brski/tpvr")
+            .header(CONTENT_TYPE, content_type);
+        if let Some(accept) = accept {
+            request = request.header(ACCEPT, accept);
+        }
+        get_test_app()
+            .await
+            .unwrap()
+            .oneshot(request.body(Body::from(trigger)).unwrap())
+            .await
+            .unwrap()
+    }
+
+    /// Section 7.1: "If the Accept header was not provided ..., the pledge assumes that the
+    /// accepted response format is application/voucher-jws+json and proceeds processing."
+    #[tokio::test]
+    async fn missing_accept_assumes_the_default() {
+        let response = tpvr("application/json", None).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()[CONTENT_TYPE],
+            "application/voucher-jws+json"
+        );
+    }
+
+    #[tokio::test]
+    async fn accept_list_case_and_parameters() {
+        for accept in [
+            "Application/Voucher-JWS+JSON",
+            "application/voucher+cose;q=0.9, application/voucher-jws+json",
+            "*/*",
+        ] {
+            let response = tpvr("application/json; charset=utf-8", Some(accept)).await;
+            assert_eq!(response.status(), StatusCode::OK, "{accept}");
+        }
+    }
+
+    /// Section 7.1: an unsupported Accept is 406, an unsupported Content-Type 415.
+    #[tokio::test]
+    async fn wrong_accept_is_406_wrong_content_type_415() {
+        let response = tpvr("application/json", Some("application/voucher+cose")).await;
+        assert_eq!(response.status(), StatusCode::NOT_ACCEPTABLE);
+        let response = tpvr("application/cbor", None).await;
+        assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+}

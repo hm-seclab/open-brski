@@ -1,8 +1,4 @@
-use axum::{
-    body::Bytes,
-    extract::State,
-    http::{header::ACCEPT, HeaderMap},
-};
+use axum::{body::Bytes, extract::State, http::HeaderMap};
 use brski_prm_artifacts::{
     ietf_voucher::{
         artifact::{VoucherArtifact, VoucherArtifactDetails},
@@ -11,7 +7,10 @@ use brski_prm_artifacts::{
     issued_voucher::IssuedVoucher,
     token_type::{TokenType, VoucherTokenType},
 };
-use common::server_error::ServerError;
+use common::{
+    server_error::ServerError,
+    util::{accepted, content_type, signature_error},
+};
 use signeable_payload::signeable::{
     raw_signed::RawSigned, signed::Signed, signing_context::BasicSigningContext,
     unsigned::Unsigned, verifyable::Verifyable,
@@ -36,16 +35,15 @@ pub async fn handle_requestvoucher(
     event!(Level::DEBUG, "Headers: {:#?}", headers);
     event!(Level::INFO, "Received requestvoucher request");
 
-    // we do not confirm the content type of the request, as it is not required by the spec
+    // The RVR is parsed as its Content-Type says (RFC 8995 section 5.6: 415 for a format the
+    // MASA does not support).
+    let rvr_type = VoucherTokenType::from_content_type(content_type(&headers)?)
+        .ok_or(ServerError::UnsupportedMediaType)?;
+    let token_type = TokenType::Voucher(rvr_type);
 
-    let accept = headers
-        .get(ACCEPT)
-        .ok_or(ServerError::BadRequest)?
-        .to_str()
-        .map_err(|_| ServerError::BadRequest)?;
-    // parse the rvr
-
-    let token_type = TokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
+    // BRSKI-PRM section 7.3.1: the voucher MUST come in the media type of the RVR. Without
+    // Accept that is assumed; an Accept that excludes it is 406.
+    accepted(&headers, &[rvr_type.as_content_type()])?;
 
     let verifyer = token_type.signature_type().get_sv::<VoucherRequest>()?;
 
@@ -54,7 +52,7 @@ pub async fn handle_requestvoucher(
         RawSigned::new(bytes.to_vec()).into_verifyable_boxed(verifyer);
 
     event!(Level::INFO, "Verifying signed RVR");
-    let verified = verifyable_rvr.verify(None)?;
+    let verified = verifyable_rvr.verify(None).map_err(signature_error)?;
     let rvr = verified.payload().clone();
     let rvr_chain =
         verified
@@ -87,8 +85,7 @@ pub async fn handle_requestvoucher(
         details: voucher_details,
     };
 
-    let requested_voucher_token_type =
-        VoucherTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
+    let requested_voucher_token_type = rvr_type;
 
     let issued_voucher = IssuedVoucher::try_new(
         voucher_artifact,
@@ -519,7 +516,10 @@ mod tests {
     #[tokio::test]
     async fn issuing_a_voucher_updates_the_audit_log() {
         use axum::{
-            http::{header::CONTENT_TYPE, HeaderValue, StatusCode},
+            http::{
+                header::{ACCEPT, CONTENT_TYPE},
+                HeaderValue, StatusCode,
+            },
             response::IntoResponse,
         };
         let s = setup();
@@ -569,5 +569,85 @@ mod tests {
         assert_eq!(events[0]["nonce"], openssl::base64::encode_block(b"42"));
         assert_eq!(events[0]["assertion"], "agent-proximity");
         assert!(chrono::DateTime::parse_from_rfc3339(events[0]["date"].as_str().unwrap()).is_ok());
+    }
+
+    async fn request(content_type: Option<&str>, accept: Option<&str>) -> ServerError {
+        use axum::http::header::{ACCEPT, CONTENT_TYPE};
+        let s = setup();
+        let mut headers = HeaderMap::new();
+        if let Some(content_type) = content_type {
+            headers.insert(CONTENT_TYPE, content_type.parse().unwrap());
+        }
+        if let Some(accept) = accept {
+            headers.insert(ACCEPT, accept.parse().unwrap());
+        }
+        let state = ServerState {
+            config: s.config,
+            audit_log: Default::default(),
+        };
+        handle_requestvoucher(State(state), headers, Bytes::from_static(b"\xa0"))
+            .await
+            .unwrap_err()
+    }
+
+    /// The RVR is parsed by its Content-Type (415 if unknown); Accept picks nothing else than
+    /// that type (406), and its absence is no error.
+    #[tokio::test]
+    async fn media_types() {
+        let cose = Some("application/voucher+cose");
+        assert!(matches!(
+            request(None, cose).await,
+            ServerError::UnsupportedMediaType
+        ));
+        assert!(matches!(
+            request(Some("application/jose+json"), cose).await,
+            ServerError::UnsupportedMediaType
+        ));
+        assert!(matches!(
+            request(cose, Some("application/voucher-jws+json")).await,
+            ServerError::NotAcceptible
+        ));
+        for accept in [
+            None,
+            cose,
+            Some("*/*"),
+            Some("Application/Voucher+COSE;q=0.4"),
+        ] {
+            let e = request(Some("application/voucher+cose; x=y"), accept).await;
+            assert!(
+                !matches!(
+                    e,
+                    ServerError::NotAcceptible | ServerError::UnsupportedMediaType
+                ),
+                "{accept:?}: {e:?}"
+            );
+        }
+    }
+
+    /// RFC 8995 section 5.6 / BRSKI-PRM 7.3.1: an RVR that is not signed correctly is 403.
+    #[tokio::test]
+    async fn bad_rvr_signature_is_403() {
+        use axum::http::header::CONTENT_TYPE;
+        let s = setup();
+        let mut header = HeaderSet::new();
+        header.set_algorithm("ES256", true);
+        header.set_x509_certificate_chain(&[s.certs.registrar.0.to_der().unwrap()], true);
+        let rvr = Unsigned::new(rvr(&s, signed_pvr(&s, &s.certs.pledge)), header)
+            .into_signeable_boxed(COSE.signature_type().get_sv().unwrap())
+            .sign(
+                // Signed with another key than the x5c names.
+                s.attacker.registrar.1.private_key_to_pkcs8().unwrap(),
+                BasicSigningContext::new(),
+            )
+            .unwrap()
+            .data();
+        let mut headers = HeaderMap::new();
+        headers.insert(CONTENT_TYPE, "application/voucher+cose".parse().unwrap());
+        let state = ServerState {
+            config: s.config,
+            audit_log: Default::default(),
+        };
+        let res = handle_requestvoucher(State(state), headers, rvr.into()).await;
+        assert!(matches!(res, Err(ServerError::Forbidden(_))), "{res:?}");
     }
 }

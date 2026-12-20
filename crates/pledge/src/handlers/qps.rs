@@ -1,16 +1,12 @@
-use axum::{
-    body::Bytes,
-    extract::State,
-    http::{
-        header::{ACCEPT, CONTENT_TYPE},
-        HeaderMap,
-    },
-};
+use axum::{body::Bytes, extract::State, http::HeaderMap};
 use brski_prm_artifacts::{
     status::pledge::status::{BootstrapStatus, PledgeStatus},
     token_type::PlainTokenType,
 };
-use common::server_error::ServerError;
+use common::{
+    server_error::ServerError,
+    util::{accepted, content_type},
+};
 use pledge_lib::qps::QpsError;
 use signeable_payload::signeable::signed::Signed;
 use tracing::{event, Level};
@@ -27,21 +23,12 @@ pub async fn handle_qps(
     event!(Level::INFO, "Received qps request");
     event!(Level::DEBUG, "Headers: {:#?}", headers);
 
-    let content_type = headers
-        .get(CONTENT_TYPE)
-        .ok_or(ServerError::BadRequest)?
-        .to_str()?;
-    let token_type =
-        PlainTokenType::from_content_type(content_type).ok_or(ServerError::UnsupportedMediaType)?;
+    let token_type = PlainTokenType::from_content_type(content_type(&headers)?)
+        .ok_or(ServerError::UnsupportedMediaType)?;
 
-    // The status is signed in the request's format, so that is the only one we can answer in.
-    let accept = headers
-        .get(ACCEPT)
-        .ok_or(ServerError::BadRequest)?
-        .to_str()?;
-    if accept != content_type {
-        return Err(ServerError::NotAcceptible);
-    }
+    // The status is signed in the request's format, so that is the only one we can answer in;
+    // it is also the default without Accept.
+    accepted(&headers, &[token_type.as_content_type()])?;
 
     let args = {
         let state = state.read().await;
@@ -70,7 +57,13 @@ pub async fn handle_qps(
 
 #[cfg(test)]
 mod tests {
-    use axum::{body::Body, http::Request};
+    use axum::{
+        body::Body,
+        http::{
+            header::{ACCEPT, CONTENT_TYPE},
+            Request,
+        },
+    };
     use brski_prm_artifacts::token_type::JOSE;
 
     use super::*;

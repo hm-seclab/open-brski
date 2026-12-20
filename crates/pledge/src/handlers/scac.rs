@@ -1,13 +1,6 @@
-use axum::{
-    body::Bytes,
-    extract::State,
-    http::{
-        header::{ACCEPT, CONTENT_TYPE},
-        HeaderMap,
-    },
-};
+use axum::{body::Bytes, extract::State, http::HeaderMap};
 use brski_prm_artifacts::token_type::PlainTokenType;
-use common::server_error::ServerError;
+use common::{server_error::ServerError, util::content_type};
 use pledge_lib::scac::ScacError;
 use tracing::{event, Level};
 
@@ -23,18 +16,8 @@ pub async fn handle_scac(
     event!(tracing::Level::INFO, "Received scac request");
     event!(tracing::Level::DEBUG, "Headers: {:#?}", headers);
 
-    // TODO make sure content type and accept match
-    let content_type = headers
-        .get(CONTENT_TYPE)
-        .ok_or(ServerError::BadRequest)?
-        .to_str()
-        .map_err(|_| ServerError::BadRequest)?;
-
-    let _accept = headers
-        .get(ACCEPT)
-        .ok_or(ServerError::BadRequest)?
-        .to_str()
-        .map_err(|_| ServerError::BadRequest)?;
+    // Section 7.7: the response carries no artifact, so Accept does not matter.
+    let content_type = content_type(&headers)?;
 
     // The CA certificates must come from the domain the accepted voucher pinned.
     let domain_trust_anchor =
@@ -69,11 +52,16 @@ pub async fn handle_scac(
 
 #[cfg(test)]
 mod tests {
-    use axum::{body::Body, http::Request};
+    use axum::{
+        body::Body,
+        http::{
+            header::{ACCEPT, CONTENT_TYPE},
+            Request,
+        },
+    };
     use brski_prm_artifacts::token_type::JOSE;
     use tower::ServiceExt;
 
-    use super::*;
     use crate::util::get_test_app;
 
     #[tokio::test]
@@ -92,6 +80,26 @@ mod tests {
             )
             .await
             .unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
+    }
+
+    /// Section 7.7 defines no Accept for scac; its absence is no error.
+    #[tokio::test]
+    async fn needs_no_accept() {
+        let response = get_test_app()
+            .await
+            .unwrap()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/.well-known/brski/scac")
+                    .header(CONTENT_TYPE, JOSE)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        // Refused for want of a voucher, not for the header.
         assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
     }
 }

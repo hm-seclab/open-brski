@@ -2,14 +2,11 @@ use anyhow::anyhow;
 use axum::{
     body::Body,
     extract::State,
-    http::{
-        header::{ACCEPT, CONTENT_TYPE},
-        HeaderMap,
-    },
+    http::{header::CONTENT_TYPE, HeaderMap},
     response::Response,
 };
-use brski_prm_artifacts::token_type::{CBOR, JSON};
-use common::server_error::ServerError;
+use brski_prm_artifacts::token_type::{DataInterchangeFormat, CBOR, JSON};
+use common::{server_error::ServerError, util::accepted};
 use tracing::info;
 
 use crate::server::ServerState;
@@ -21,13 +18,13 @@ pub async fn handle_pi(
     headers: HeaderMap,
 ) -> Result<Response, ServerError> {
     info!("Received PI request");
-    let accept = headers
-        .get(ACCEPT)
-        .ok_or(ServerError::BadRequest)?
-        .to_str()
-        .map_err(|_| ServerError::BadRequest)?;
-
     let pledge_info = state.read().await.config.pledge_info.clone();
+    // open-brski extension, not in BRSKI-PRM. Without Accept, the pledge's own format.
+    let offers = match pledge_info.data_interchance_format {
+        DataInterchangeFormat::JSON => [JSON, CBOR],
+        DataInterchangeFormat::CBOR => [CBOR, JSON],
+    };
+    let accept = accepted(&headers, &offers)?;
 
     info!("Client has requested PI in format: {}", accept);
 
@@ -38,7 +35,7 @@ pub async fn handle_pi(
             ciborium::into_writer(&pledge_info, &mut buf).map_err(|e| anyhow!(e))?;
             buf
         }
-        _ => return Err(ServerError::UnsupportedMediaType),
+        _ => return Err(ServerError::NotAcceptible),
     };
 
     info!("Returning PI {:?} in format: {}", pledge_info, accept);
