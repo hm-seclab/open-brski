@@ -15,6 +15,8 @@ pub struct RegistrarConfig {
     pub registrar_certificate: RelativePathBuf,
     pub registrar_key: RelativePathBuf,
     pub reg_agt_ee_cert: RelativePathBuf,
+    /// Trust anchor for pledge IDevIDs: the manufacturer CA that issues them.
+    pub idevid_ca_certificate: RelativePathBuf,
     pub masa_url: String,
 }
 
@@ -36,6 +38,9 @@ impl Default for RegistrarConfig {
             ),
             registrar_key: RelativePathBuf::from(
                 "/etc/open-brski/conf/registrar/signing-authority/registrar.key",
+            ),
+            idevid_ca_certificate: RelativePathBuf::from(
+                "/etc/open-brski/conf/registrar/idevid-ca.cert",
             ),
             masa_url: "http://localhost:3000".to_owned(),
         }
@@ -62,6 +67,10 @@ impl Validate for RegistrarConfig {
 
         if !self.registrar_key.relative().exists() {
             return Err(anyhow!("ee_certificate is empty or not exist".to_owned()));
+        }
+
+        if !self.idevid_ca_certificate.relative().exists() {
+            return Err(anyhow!("idevid_ca_certificate does not exist".to_owned()));
         }
         Ok(())
     }

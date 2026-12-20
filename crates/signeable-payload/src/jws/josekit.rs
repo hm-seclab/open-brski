@@ -101,9 +101,18 @@ impl JoseSignerVerifyer {
         jws_context.add_acceptable_critical("created-on");
 
         let cell: OnceCell<Box<dyn josekit::jws::JwsVerifier>> = OnceCell::new();
+        let trusted_key = ctx.and_then(|ctx| ctx.pub_key);
 
-        // TODO insert logic if x5c header is not present
         let (data, header) = jws_context.deserialize_json_with_selector(data, |header| {
+            // A key from the caller's trust store always wins over the x5c header, which is
+            // attacker-controlled. Without one, the caller must validate the returned x5c chain.
+            if let Some(ref pub_key) = trusted_key {
+                let verifier = self.get_jws_verifier(pub_key, header)?.ok_or(
+                    josekit::JoseError::InvalidJwsFormat(anyhow::anyhow!("Unsupported algorithm")),
+                )?;
+                return Ok(Some(cell.get_or_init(|| verifier).as_ref()));
+            }
+
             let cert_chain_raw =
                 header
                     .x509_certificate_chain()

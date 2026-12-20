@@ -28,7 +28,10 @@ use signeable_payload::{
 };
 use tracing::{event, info, Level};
 
-use crate::{client, server::server::ServerState};
+use crate::{client, parsed_config::ParsedConfig, server::server::ServerState};
+use brski_prm_artifacts::ietf_voucher::agent_signed_data::AgentSignedData;
+use common::pki::{public_key_der, subject_serial_number, verify_chain};
+use signeable_payload::signeable::verifying_context::BasicVeryingContext;
 
 // We don't trust client's to supply just any base64 encoded data, so we parse it.
 #[tracing::instrument(target = "Registrar", skip(state, headers, bytes))]
@@ -66,62 +69,17 @@ pub async fn handle_requestvoucher(
 
     info!("Verifying signed PVR");
     let decoded = signed_pvr.into_verifyable_boxed(verifyer).verify(None)?;
-
-    let pvr = decoded.payload();
-
-    let headers = decoded.headers();
-
-    let pledge_idevid_cert = headers
+    let pvr_vra = decoded.payload().clone();
+    let pvr_chain = decoded
+        .headers()
         .x509_certificate_chain()
-        .ok_or(ServerError::BadRequest)?
-        .get(0)
         .ok_or(ServerError::BadRequestWithReason(
-            "Can not get x509 certificate chain from header set".to_string(),
-        ))?
-        .clone();
-
-    let pledge_idevid_cert = openssl::x509::X509::from_der(&pledge_idevid_cert).map_err(|_| {
-        ServerError::BadRequestWithReason("Can not parse pledge idevid cert".to_string())
-    })?;
-
-    event!(Level::INFO, "Pledge IDEVID Cert: {:#?}", pledge_idevid_cert);
-
-    let signature_number_entry = pledge_idevid_cert
-        .subject_name()
-        .entries_by_nid(openssl::nid::Nid::SERIALNUMBER)
-        .next()
-        .ok_or(ServerError::BadRequestWithReason(
-            "Can not parse subject serial number from pledge idevid cert".to_string(),
+            "PVR carries no x5c certificate chain".to_string(),
         ))?;
-    let pvr_signature_pledge_serial_number = signature_number_entry
-        .data()
-        .as_utf8()
-        .map_err(|_| {
-            ServerError::BadRequestWithReason("Can not parse serial number to utf8".to_string())
-        })?
-        .to_string();
 
-    event!(
-        Level::INFO,
-        "Serial Number from Pledge IDEVID cert from Signature: {:#?}",
-        pvr_signature_pledge_serial_number
-    );
+    check_pvr(&state.config, &token_type, &pvr_vra, &pvr_chain, chrono::Utc::now())?;
 
-    let pvr_vra = pvr.clone();
-
-    if pvr_vra.details.serial_number != pvr_signature_pledge_serial_number {
-        event!(
-            Level::ERROR,
-            "PVR Serial Number does not match serial number in pledge certificate!"
-        );
-        // TODO this could be forbidden
-        return Err(ServerError::BadRequest);
-    }
-
-    event!(
-        Level::INFO,
-        "PVR Serial Number matches serial number in pledge certificate!"
-    );
+    event!(Level::INFO, "PVR passed all registrar checks");
 
     event!(Level::DEBUG, "PVR VoucherRequestArtifact: {:#?}", pvr_vra);
 
@@ -181,4 +139,189 @@ pub async fn handle_requestvoucher(
     event!(Level::INFO, "Returning issued voucher");
 
     Ok(issued_voucher)
+}
+
+/// The registrar's checks on a Pledge Voucher Request (RFC 8995 section 5.5, BRSKI-PRM).
+/// Every key used here comes from the registrar's configuration, never from the PVR itself.
+pub(crate) fn check_pvr(
+    config: &ParsedConfig,
+    token_type: &VoucherTokenType,
+    pvr: &VoucherRequest,
+    pvr_chain: &[Vec<u8>],
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(), ServerError> {
+    let forbidden = |msg: &str| ServerError::Forbidden(msg.to_string());
+
+    // 1. The PVR is signed by an IDevID from the trusted manufacturer.
+    let idevid = verify_chain(&[config.idevid_ca_certificate.clone()], pvr_chain)?;
+    if subject_serial_number(&idevid)? != pvr.details.serial_number {
+        return Err(forbidden("PVR serial-number does not match the IDevID"));
+    }
+
+    // 2. The pledge saw this registrar: the proximity cert is ours or our CA.
+    let proximity = pvr
+        .details
+        .agent_provided_proximity_registrar_cert
+        .as_ref()
+        .ok_or_else(|| forbidden("PVR has no agent-provided-proximity-registrar-cert"))?;
+    let proximity_der = proximity.to_der()?;
+    if proximity_der != config.registrar_certificate.to_der()?
+        && proximity_der != config.ca_certificate.to_der()?
+    {
+        return Err(forbidden("Proximity registrar certificate is not this registrar"));
+    }
+
+    // 3. The agent-signed-data comes from our registrar-agent and names this pledge.
+    let asd_raw = pvr
+        .details
+        .agent_signed_data
+        .clone()
+        .ok_or_else(|| forbidden("PVR has no agent-signed-data"))?;
+    let asd_verifier = token_type
+        .signature_type()
+        .get_sv::<AgentSignedData>()?;
+    let ctx = BasicVeryingContext {
+        pub_key: Some(public_key_der(&config.reg_agt_ee_cert)?),
+    };
+    let asd = asd_raw
+        .into_verifyable_boxed(asd_verifier)
+        .verify(Some(ctx))
+        .map_err(|e| forbidden(&format!("agent-signed-data is not signed by the registrar-agent: {e}")))?;
+    let asd = asd.payload();
+    if asd.data.serial_number != pvr.details.serial_number {
+        return Err(forbidden("agent-signed-data names a different pledge"));
+    }
+
+    // 4. The agent signed it while its certificate was valid, and not in the future.
+    let created_on = openssl::asn1::Asn1Time::from_unix(asd.data.created_on.timestamp())?;
+    let cert = &config.reg_agt_ee_cert;
+    if asd.data.created_on > now + chrono::Duration::minutes(5)
+        || cert.not_before() > created_on
+        || cert.not_after() < created_on
+    {
+        return Err(forbidden("agent-signed-data created-on is outside the agent certificate validity"));
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    //! Attacks from GHSA-h9gx-8hf8-6phv finding 1: every forged input must be refused.
+    use super::*;
+    use brski_prm_artifacts::ietf_voucher::request_artifact::VoucherRequestArtifactDetails;
+    use example_certs::OpensslTestCerts;
+    use signeable_payload::{header::HeaderSet, signeable::unsigned::Unsigned};
+
+    const SERIAL: &str = "00-D0-E5-F2-00-02";
+
+    struct Setup {
+        config: ParsedConfig,
+        certs: OpensslTestCerts,
+        attacker: OpensslTestCerts,
+    }
+
+    fn setup() -> Setup {
+        let certs: OpensslTestCerts = example_certs::generate_certs().into();
+        let attacker: OpensslTestCerts = example_certs::generate_certs().into();
+        let config = ParsedConfig {
+            config: Default::default(),
+            ca_certificate: certs.registrar_ca.0.clone(),
+            ca_key: certs.registrar_ca.1.private_key_to_pkcs8().unwrap(),
+            registrar_certificate: certs.registrar.0.clone(),
+            registrar_key: certs.registrar.1.private_key_to_pkcs8().unwrap(),
+            reg_agt_ee_cert: certs.registrar_agent.0.clone(),
+            idevid_ca_certificate: certs.vendor_ca.0.clone(),
+            masa_url: String::new(),
+        };
+        Setup { config, certs, attacker }
+    }
+
+    fn asd(
+        key: &openssl::pkey::PKey<openssl::pkey::Private>,
+        serial: &str,
+    ) -> signeable_payload::signeable::raw_signed::RawSigned<AgentSignedData> {
+        let mut header = HeaderSet::new();
+        header.set_algorithm("ES256", true);
+        Unsigned::new(AgentSignedData::new(chrono::Utc::now(), serial.to_string()), header)
+            .into_signeable_boxed(VoucherTokenType::COSE.signature_type().get_sv().unwrap())
+            .sign(
+                key.private_key_to_pkcs8().unwrap(),
+                signeable_payload::signeable::signing_context::BasicSigningContext::new(),
+            )
+            .unwrap()
+            .into_raw()
+    }
+
+    fn pvr(s: &Setup) -> VoucherRequest {
+        let mut details = VoucherRequestArtifactDetails::default();
+        details.serial_number = SERIAL.to_string();
+        details.agent_provided_proximity_registrar_cert = Some(s.certs.registrar_ca.0.clone().into());
+        details.agent_signed_data = Some(asd(&s.certs.registrar_agent.1, SERIAL));
+        VoucherRequest { details }
+    }
+
+    fn check(s: &Setup, pvr: &VoucherRequest, idevid: &openssl::x509::X509) -> Result<(), ServerError> {
+        check_pvr(
+            &s.config,
+            &VoucherTokenType::COSE,
+            pvr,
+            &[idevid.to_der().unwrap()],
+            chrono::Utc::now(),
+        )
+    }
+
+    #[test]
+    fn accepts_genuine_pvr() {
+        let s = setup();
+        check(&s, &pvr(&s), &s.certs.pledge.0).unwrap();
+    }
+
+    #[test]
+    fn rejects_idevid_from_untrusted_ca() {
+        let s = setup();
+        // Same serial number, but issued by the attacker's own "vendor" CA.
+        assert!(check(&s, &pvr(&s), &s.attacker.pledge.0).is_err());
+    }
+
+    #[test]
+    fn rejects_serial_mismatch() {
+        let s = setup();
+        let mut p = pvr(&s);
+        p.details.serial_number = "other".to_string();
+        p.details.agent_signed_data = Some(asd(&s.certs.registrar_agent.1, "other"));
+        assert!(check(&s, &p, &s.certs.pledge.0).is_err());
+    }
+
+    #[test]
+    fn rejects_foreign_proximity_cert() {
+        let s = setup();
+        let mut p = pvr(&s);
+        p.details.agent_provided_proximity_registrar_cert = Some(s.attacker.registrar_ca.0.clone().into());
+        assert!(check(&s, &p, &s.certs.pledge.0).is_err());
+    }
+
+    #[test]
+    fn rejects_agent_signed_data_from_other_agent() {
+        let s = setup();
+        let mut p = pvr(&s);
+        p.details.agent_signed_data = Some(asd(&s.attacker.registrar_agent.1, SERIAL));
+        assert!(check(&s, &p, &s.certs.pledge.0).is_err());
+    }
+
+    #[test]
+    fn rejects_agent_signed_data_for_other_pledge() {
+        let s = setup();
+        let mut p = pvr(&s);
+        p.details.agent_signed_data = Some(asd(&s.certs.registrar_agent.1, "other"));
+        assert!(check(&s, &p, &s.certs.pledge.0).is_err());
+    }
+
+    #[test]
+    fn rejects_missing_agent_signed_data() {
+        let s = setup();
+        let mut p = pvr(&s);
+        p.details.agent_signed_data = None;
+        assert!(check(&s, &p, &s.certs.pledge.0).is_err());
+    }
 }

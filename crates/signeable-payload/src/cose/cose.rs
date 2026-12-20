@@ -12,7 +12,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{cell::OnceCell, fmt::Debug};
 use strum::EnumIs;
 use tracing::{debug, error, info, span};
-use x509_cert::der::Decode;
+use x509_cert::der::{Decode, Encode};
 
 use crate::{
     error::{CoseErrorWrapper, SigneableError},
@@ -90,44 +90,46 @@ impl<T: Serialize + DeserializeOwned> SignerVerifyer<T> for CoseSignerVerifyer {
         ctx: Option<crate::signeable::verifying_context::BasicVeryingContext>,
     ) -> Result<crate::signeable::signer_verifyer::VerifyResult<T>, crate::error::SigneableError>
     {
-        // let public_key = match ctx.unwrap_or_default().get_public_key() {
-        //     Some(key) => key,
-        //     None => {
-        //         return Err(crate::error::SigneableError::VerifyingError(
-        //             "Public key is required for verification".to_string(),
-        //         ))
-        //     }
-        // };
+        let verify_err =
+            |msg: &str| crate::error::SigneableError::VerifyingError(msg.to_string());
 
         let aad = b"";
 
-        let mut sign1 =
-            coset::CoseSign1::from_slice(&signed_data).map_err(|e| CoseErrorWrapper(e))?;
+        let sign1 = coset::CoseSign1::from_slice(signed_data).map_err(CoseErrorWrapper)?;
 
-        let mut algorithm: &EcdsaVerificationAlgorithm;
-
-        if let Some(ref alg) = sign1.unprotected.alg {
-            algorithm = match_cose_algorithm_to_ring(alg.clone());
-        } else if let Some(ref alg) = sign1.protected.header.alg {
-            algorithm = match_cose_algorithm_to_ring(alg.clone());
-        } else {
-            return Err(crate::error::SigneableError::VerifyingError(
-                "Algorithm not found".to_string(),
-            ));
-        };
+        let algorithm: &EcdsaVerificationAlgorithm =
+            match sign1.unprotected.alg.clone().or(sign1.protected.header.alg.clone()) {
+                Some(alg) => match_cose_algorithm_to_ring(alg)
+                    .ok_or_else(|| verify_err("Unsupported algorithm"))?,
+                None => return Err(verify_err("Algorithm not found")),
+            };
 
         let s = sign1.clone();
-
         let header_set: HeaderSet = (s.unprotected, s.protected.header).into();
-        let x5c = header_set.x509_certificate_chain().unwrap();
-        let chain_end = x5c.get(0).unwrap();
-        let cert = x509_cert::Certificate::from_der(&chain_end).unwrap();
-        let pubkey = cert
-            .tbs_certificate
-            .subject_public_key_info
+
+        // A key from the caller's trust store always wins over the x5c header, which is
+        // attacker-controlled. Without one, the caller must validate the returned x5c chain.
+        let spki_der = match ctx.and_then(|ctx| ctx.get_public_key()) {
+            Some(key) => key,
+            None => {
+                let x5c = header_set
+                    .x509_certificate_chain()
+                    .ok_or_else(|| verify_err("No key given and no x5c header present"))?;
+                let chain_end = x5c.first().ok_or_else(|| verify_err("Empty x5c header"))?;
+                let cert = x509_cert::Certificate::from_der(chain_end)
+                    .map_err(|_| verify_err("Can not parse x5c certificate"))?;
+                cert.tbs_certificate
+                    .subject_public_key_info
+                    .to_der()
+                    .map_err(|_| verify_err("Can not encode public key"))?
+            }
+        };
+        let spki = x509_cert::spki::SubjectPublicKeyInfoOwned::from_der(&spki_der)
+            .map_err(|_| verify_err("Can not parse public key"))?;
+        let pubkey = spki
             .subject_public_key
             .as_bytes()
-            .unwrap();
+            .ok_or_else(|| verify_err("Malformed public key"))?;
 
         let result: Result<(), ring::error::Unspecified> =
             sign1.verify_signature(aad, |sig, pts| {
@@ -138,11 +140,12 @@ impl<T: Serialize + DeserializeOwned> SignerVerifyer<T> for CoseSignerVerifyer {
             });
 
         if let Err(e) = result {
-            return Err(crate::error::SigneableError::VerifyingError(e.to_string()));
+            return Err(verify_err(&e.to_string()));
         }
 
-        let payload = sign1.payload.unwrap();
-        let data: T = ciborium::from_reader(&payload[..]).unwrap();
+        let payload = sign1.payload.ok_or_else(|| verify_err("Missing payload"))?;
+        let data: T = ciborium::from_reader(&payload[..])
+            .map_err(|_| verify_err("Can not decode payload"))?;
 
         Ok(VerifyResult {
             payload: data,

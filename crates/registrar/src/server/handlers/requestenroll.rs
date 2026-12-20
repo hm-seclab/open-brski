@@ -18,7 +18,11 @@ use signeable_payload::{
     DefaultSignerVerifyer,
 };
 
-use common::{server_error::ServerError, util::is_pkcs7};
+use common::{
+    pki::{subject_serial_number, verify_chain},
+    server_error::ServerError,
+    util::is_pkcs7,
+};
 use tracing::{event, Level};
 
 use crate::{client, server::server::ServerState, sign_cert};
@@ -61,21 +65,31 @@ pub async fn handle_requestenroll(
     let decoded: Verified<PledgeEnrollRequest> =
         signed_per.into_verifyable_boxed(verifyer).verify(None)?;
 
-    let payload = decoded.payload().clone();
+    // The PER must come from a pledge with a trusted IDevID; its serial goes into the LDevID.
+    let per_chain = decoded
+        .headers()
+        .x509_certificate_chain()
+        .ok_or(ServerError::BadRequestWithReason(
+            "PER carries no x5c certificate chain".to_string(),
+        ))?;
+    let idevid = verify_chain(&[state.config.idevid_ca_certificate.clone()], &per_chain)?;
+    let serial = subject_serial_number(&idevid)?;
 
-    let csr: X509Req = payload.csr.p10_csr;
+    let csr: X509Req = decoded.payload().csr.p10_csr.clone();
 
-    let registrar_ca_cert = state.config.ca_certificate.clone();
-    let registrar_ca_key = state.config.ca_key.clone();
+    // Proof of possession: the CSR is signed with the key it asks a certificate for.
+    let csr_key = csr.public_key()?;
+    if !csr.verify(&csr_key)? {
+        return Err(ServerError::Forbidden(
+            "CSR signature does not match its public key".to_string(),
+        ));
+    }
 
-    let registrar_sign_cert = state.config.registrar_certificate.clone();
-    let registrar_sign_key = state.config.registrar_key.clone();
-
-    let pkey = openssl::pkey::PKey::private_key_from_pkcs8(&state.config.registrar_key.clone())?;
+    let ca_key = openssl::pkey::PKey::private_key_from_pkcs8(&state.config.ca_key)?;
 
     event!(Level::INFO, "Signing certificate");
-    let (signed_cert, signed_cert_pkey) =
-        crate::sign_cert::mk_ca_signed_cert(&registrar_ca_cert, &pkey, &csr)?;
+    let signed_cert =
+        sign_cert::mk_ca_signed_cert(&state.config.ca_certificate, &ca_key, &csr, &serial)?;
 
     event!(Level::INFO, "Created certificate for pledge");
     event!(Level::DEBUG, "Signed certificate: {:#?}", signed_cert);

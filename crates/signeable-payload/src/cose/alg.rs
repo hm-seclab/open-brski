@@ -17,15 +17,13 @@ pub fn match_algorithm_from_str(alg: &str) -> Option<coset::iana::Algorithm> {
 
 pub fn match_cose_algorithm_to_ring(
     alg: RegisteredLabelWithPrivate<coset::iana::Algorithm>,
-) -> &'static ring::signature::EcdsaVerificationAlgorithm {
-    let inner = match alg {
-        RegisteredLabelWithPrivate::Assigned(alg) => alg,
-        _ => unimplemented!(),
-    };
-
-    match inner {
-        coset::iana::Algorithm::ES256 => &ring::signature::ECDSA_P256_SHA256_FIXED,
-        _ => unimplemented!(),
+) -> Option<&'static ring::signature::EcdsaVerificationAlgorithm> {
+    // The algorithm comes from untrusted input: unsupported values are an error, not a panic.
+    match alg {
+        RegisteredLabelWithPrivate::Assigned(coset::iana::Algorithm::ES256) => {
+            Some(&ring::signature::ECDSA_P256_SHA256_FIXED)
+        }
+        _ => None,
     }
 }
 

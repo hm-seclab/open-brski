@@ -13,6 +13,7 @@ ca_key = "reference_keys/registrar/certificate-authority/registrar-ca.key"
 registrar_certificate = "reference_keys/registrar/signing-authority/registrar.cert"
 registrar_key = "reference_keys/registrar/signing-authority/registrar.key"
 reg_agt_ee_cert = "reference_keys/registrar-agent/registrar-agent.cert"
+idevid_ca_certificate = "reference_keys/masa/certificate-authority/vendor-ca.cert"
 
 [registrar_agent]
 ee_certificate = "reference_keys/registrar-agent/registrar-agent.cert"

@@ -16,6 +16,7 @@ pub(crate) struct ParsedConfig {
     pub(crate) registrar_certificate: X509,
     pub(crate) registrar_key: Vec<u8>,
     pub(crate) reg_agt_ee_cert: X509,
+    pub(crate) idevid_ca_certificate: X509,
     pub(crate) masa_url: String,
 }
 
@@ -51,6 +52,13 @@ pub(crate) fn parse_config(config: RegistrarConfig) -> anyhow::Result<ParsedConf
         .verify(&openssl::pkey::PKey::from_ec_key(ca_key.clone()).unwrap())
         .unwrap());
 
+    let unparsed_idevid_ca = std::fs::read(config.idevid_ca_certificate.relative())?;
+    let idevid_ca_certificate = X509::from_pem(&unparsed_idevid_ca)?;
+
+    // The registrar trusts agent-signed-data only from this agent, so it must belong to the domain.
+    common::pki::verify_chain(&[ca_certificate.clone()], &[reg_agt_ee_cert.to_der()?])
+        .map_err(|e| anyhow!("Registrar-agent certificate is not issued by the registrar CA: {e}"))?;
+
     Ok(ParsedConfig {
         config,
         ca_certificate,
@@ -58,6 +66,7 @@ pub(crate) fn parse_config(config: RegistrarConfig) -> anyhow::Result<ParsedConf
         registrar_certificate,
         registrar_key: registrar_key_pkcs8,
         reg_agt_ee_cert,
+        idevid_ca_certificate,
         masa_url,
     })
 }

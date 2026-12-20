@@ -56,6 +56,8 @@ fn get_agent_signed_data(
     let mut header = HeaderSet::new();
 
     header.set_key_id(skid_str.clone(), true);
+    // Verifiers need the algorithm; COSE does not add it on its own.
+    header.set_algorithm(signeable_payload::algorithm::Algorithm::ES256.to_string(), true);
 
     info!("Header: {:#?}", header);
     let agent_data = Unsigned::new(

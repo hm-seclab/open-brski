@@ -2117,6 +2117,7 @@ dependencies = [
  "chrono",
  "cli",
  "common",
+ "example-certs",
  "openssl",
  "reqwest",
  "serde_json",

@@ -32,6 +32,9 @@ pub enum ServerError {
     #[error(transparent)]
     BRSKIError(#[from] brski_prm_artifacts::error::BRSKIPRMError),
 
+    #[error("Forbidden - Reason: {0}")]
+    Forbidden(String),
+
     #[error("Not Acceptible")]
     NotAcceptible,
 
@@ -62,6 +65,7 @@ impl IntoResponse for ServerError {
         let status = match self {
             Self::BadRequest => axum::http::StatusCode::BAD_REQUEST,
             Self::InternalError(_) => axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            Self::Forbidden(_) => axum::http::StatusCode::FORBIDDEN,
             Self::NotAcceptible => axum::http::StatusCode::NOT_ACCEPTABLE,
             Self::UnsupportedMediaType => axum::http::StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::BRSKIError(_) => axum::http::StatusCode::INTERNAL_SERVER_ERROR,

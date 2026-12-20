@@ -1,0 +1,61 @@
+//! A key passed in the verifying context must be the only key used for verification, so that
+//! a signer can not substitute its own certificate in the x5c header (GHSA-h9gx-8hf8-6phv).
+#![cfg(all(feature = "cose", feature = "jws"))]
+
+use signeable_payload::{
+    header::HeaderSet,
+    signeable::{
+        signing_context::BasicSigningContext, unsigned::Unsigned,
+        verifying_context::BasicVeryingContext,
+    },
+    SignatureType,
+};
+
+const PAYLOAD: &str = "hello";
+
+/// Sign with the attacker's key and put the attacker's own certificate in x5c.
+fn sign_as_attacker(sig: SignatureType) -> Vec<u8> {
+    let certs = example_certs::generate_certs();
+    let (cert, key) = certs.registrar_agent;
+    let mut header = HeaderSet::new();
+    header.set_algorithm("ES256", true);
+    header.set_x509_certificate_chain(&vec![cert.der().to_vec()], true);
+    Unsigned::new(PAYLOAD.to_string(), header)
+        .into_signeable_boxed(sig.get_sv().unwrap())
+        .sign(key.serialize_der(), BasicSigningContext::new())
+        .unwrap()
+        .data()
+}
+
+fn verify(sig: SignatureType, data: Vec<u8>, pub_key: Option<Vec<u8>>) -> bool {
+    let raw = signeable_payload::signeable::raw_signed::RawSigned::<String>::new(data);
+    raw.into_verifyable_boxed(sig.get_sv().unwrap())
+        .verify(Some(BasicVeryingContext { pub_key }))
+        .is_ok()
+}
+
+fn check(sig: SignatureType) {
+    let data = sign_as_attacker(sig.clone());
+    let trusted = example_certs::generate_certs().pledge.1.public_key_der();
+
+    // Without a trusted key the x5c key is used and the signature "verifies": callers must then
+    // validate the returned chain themselves.
+    assert!(verify(sig.clone(), data.clone(), None));
+    // With a trusted key, the attacker's x5c is ignored and verification fails.
+    assert!(!verify(sig, data, Some(trusted)));
+}
+
+#[test]
+fn cose_ignores_x5c_when_key_is_given() {
+    check(SignatureType::COSE);
+}
+
+#[test]
+fn jws_ignores_x5c_when_key_is_given() {
+    check(SignatureType::JWS);
+}
+
+#[test]
+fn cose_garbage_is_an_error_not_a_panic() {
+    assert!(!verify(SignatureType::COSE, vec![0x84, 0x40, 0xa0, 0xf6, 0x40], None));
+}

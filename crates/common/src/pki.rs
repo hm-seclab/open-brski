@@ -1,0 +1,127 @@
+//! Trust checks for certificates that arrive inside signed artifacts.
+//!
+//! Signatures in BRSKI artifacts are verified with the key from their own x5c header. That
+//! proves nothing on its own: the x5c chain must also end in a trust anchor from the local
+//! configuration, which is what `verify_chain` checks.
+
+use openssl::{
+    nid::Nid,
+    stack::Stack,
+    x509::{store::X509StoreBuilder, verify::X509VerifyFlags, X509Ref, X509StoreContext, X509},
+};
+
+use crate::server_error::ServerError;
+
+fn forbidden(msg: impl Into<String>) -> ServerError {
+    ServerError::Forbidden(msg.into())
+}
+
+/// Checks that `chain[0]` chains to one of `anchors`, with `chain[1..]` as untrusted
+/// intermediates, and returns `chain[0]`. An anchor may be an end-entity certificate, which
+/// then pins exactly that certificate.
+pub fn verify_chain(anchors: &[X509], chain: &[Vec<u8>]) -> Result<X509, ServerError> {
+    let (ee, intermediates) = chain
+        .split_first()
+        .ok_or_else(|| forbidden("Empty certificate chain"))?;
+    let ee = X509::from_der(ee).map_err(|_| forbidden("Can not parse certificate"))?;
+
+    let mut store = X509StoreBuilder::new()?;
+    for anchor in anchors {
+        store.add_cert(anchor.clone())?;
+    }
+    store.set_flags(X509VerifyFlags::PARTIAL_CHAIN)?;
+    let store = store.build();
+
+    let mut untrusted = Stack::new()?;
+    for cert in intermediates {
+        untrusted.push(X509::from_der(cert).map_err(|_| forbidden("Can not parse certificate"))?)?;
+    }
+
+    let mut ctx = X509StoreContext::new()?;
+    let (ok, error) = ctx.init(&store, &ee, &untrusted, |c| {
+        let ok = c.verify_cert()?;
+        Ok((ok, c.error().error_string()))
+    })?;
+    if !ok {
+        return Err(forbidden(format!("Certificate not trusted: {error}")));
+    }
+    Ok(ee)
+}
+
+/// The subject's serialNumber attribute, which BRSKI uses to identify a pledge.
+pub fn subject_serial_number(cert: &X509Ref) -> Result<String, ServerError> {
+    cert.subject_name()
+        .entries_by_nid(Nid::SERIALNUMBER)
+        .next()
+        .and_then(|e| e.data().as_utf8().ok())
+        .map(|s| s.to_string())
+        .ok_or_else(|| forbidden("Certificate has no subject serialNumber"))
+}
+
+/// The certificate's public key as DER SubjectPublicKeyInfo, the form the verifiers take.
+pub fn public_key_der(cert: &X509Ref) -> Result<Vec<u8>, ServerError> {
+    Ok(cert.public_key()?.public_key_to_der()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openssl::{
+        asn1::Asn1Time,
+        ec::{EcGroup, EcKey},
+        hash::MessageDigest,
+        pkey::{PKey, Private},
+        x509::{extension::BasicConstraints, X509NameBuilder},
+    };
+
+    fn cert(cn: &str, issuer: Option<(&X509, &PKey<Private>)>) -> (X509, PKey<Private>) {
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+        let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
+        let mut name = X509NameBuilder::new().unwrap();
+        name.append_entry_by_nid(Nid::COMMONNAME, cn).unwrap();
+        let name = name.build();
+        let mut b = X509::builder().unwrap();
+        b.set_version(2).unwrap();
+        b.set_subject_name(&name).unwrap();
+        b.set_pubkey(&key).unwrap();
+        b.set_not_before(&Asn1Time::days_from_now(0).unwrap()).unwrap();
+        b.set_not_after(&Asn1Time::days_from_now(1).unwrap()).unwrap();
+        match issuer {
+            Some((ca, ca_key)) => {
+                b.set_issuer_name(ca.subject_name()).unwrap();
+                b.sign(ca_key, MessageDigest::sha256()).unwrap();
+            }
+            None => {
+                b.set_issuer_name(&name).unwrap();
+                b.append_extension(BasicConstraints::new().critical().ca().build().unwrap())
+                    .unwrap();
+                b.sign(&key, MessageDigest::sha256()).unwrap();
+            }
+        }
+        (b.build(), key)
+    }
+
+    #[test]
+    fn accepts_chain_to_anchor_and_rejects_self_made_chain() {
+        let (ca, ca_key) = cert("ca", None);
+        let (ee, _) = cert("ee", Some((&ca, &ca_key)));
+        let (evil_ca, evil_key) = cert("ca", None);
+        let (evil_ee, _) = cert("ee", Some((&evil_ca, &evil_key)));
+
+        assert!(verify_chain(&[ca.clone()], &[ee.to_der().unwrap()]).is_ok());
+        assert!(verify_chain(&[ca.clone()], &[evil_ee.to_der().unwrap()]).is_err());
+        // Shipping the attacker's own CA as intermediate must not help.
+        let chain = [evil_ee.to_der().unwrap(), evil_ca.to_der().unwrap()];
+        assert!(verify_chain(&[ca], &chain).is_err());
+        assert!(verify_chain(&[], &[]).is_err());
+    }
+
+    #[test]
+    fn end_entity_anchor_pins_that_certificate() {
+        let (ca, ca_key) = cert("ca", None);
+        let (ee, _) = cert("ee", Some((&ca, &ca_key)));
+        let (other, _) = cert("other", Some((&ca, &ca_key)));
+        assert!(verify_chain(&[ee.clone()], &[ee.to_der().unwrap()]).is_ok());
+        assert!(verify_chain(&[ee], &[other.to_der().unwrap()]).is_err());
+    }
+}
