@@ -8,6 +8,9 @@ use crate::validate::Validate;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct MasaConfig {
+    /// IP address to listen on. Defaults to loopback; set "0.0.0.0" to serve other hosts.
+    #[serde(default = "crate::util::default_bind_address")]
+    pub bind_address: String,
     pub port: String,
     pub ca_certificate: RelativePathBuf,
     pub masa_certificate: RelativePathBuf,
@@ -21,24 +24,18 @@ impl Validate for MasaConfig {
         }
 
         if !self.ca_certificate.relative().exists() {
-            return Err(anyhow!(
-                "masa ca_certificate is empty or not exist".to_owned()
-            ));
+            return Err(anyhow!("masa: ca_certificate does not exist"));
         }
 
         if !self.masa_certificate.relative().exists() {
-            return Err(anyhow!(
-                "masa ee_certificate is empty or not exist".to_owned()
-            ));
+            return Err(anyhow!("masa: masa_certificate does not exist"));
         }
 
         if !self.masa_key.relative().exists() {
-            return Err(anyhow!(" masa ee_key is empty or not exist".to_owned()));
+            return Err(anyhow!("masa: masa_key does not exist"));
         }
         if !self.registrar_ee_certificate.relative().exists() {
-            return Err(anyhow!(
-                "registrar ee_certificate is empty or not exist".to_owned()
-            ));
+            return Err(anyhow!("masa: registrar_ee_certificate does not exist"));
         }
         Ok(())
     }
@@ -47,6 +44,7 @@ impl Validate for MasaConfig {
 impl Default for MasaConfig {
     fn default() -> Self {
         Self {
+            bind_address: crate::util::default_bind_address(),
             port: "3000".to_owned(),
             ca_certificate: RelativePathBuf::from(
                 "/etc/open-brski/conf/masa/certificate-authority/vendor-ca.cert",

@@ -48,8 +48,15 @@ pub fn generate_vendor_cert(
     let mut dn = rcgen::DistinguishedName::new();
     dn.push(rcgen::DnType::CommonName, common_name);
     params.distinguished_name = dn;
-    // what
+    // Signs vouchers and serves TLS to registrars.
     params.is_ca = rcgen::IsCa::ExplicitNoCa;
+    params.key_usages = vec![rcgen::KeyUsagePurpose::DigitalSignature];
+    params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
+    // Hostnames for TLS in the local demo setup.
+    params.subject_alt_names = vec![
+        rcgen::SanType::DnsName(rcgen::string::Ia5String::try_from("localhost").unwrap()),
+        rcgen::SanType::IpAddress(std::net::IpAddr::from([127, 0, 0, 1])),
+    ];
 
     // key pair
 

@@ -13,12 +13,16 @@ registrar_certificate = "reference_keys/registrar/signing-authority/registrar.ce
 registrar_key = "reference_keys/registrar/signing-authority/registrar.key"
 reg_agt_ee_cert = "reference_keys/registrar-agent/registrar-agent.cert"
 idevid_ca_certificate = "reference_keys/masa/certificate-authority/vendor-ca.cert"
+masa_url = "https://localhost:3000"
+masa_ca_certificate = "reference_keys/masa/certificate-authority/vendor-ca.cert"
 
 [registrar_agent]
 ee_certificate = "reference_keys/registrar-agent/registrar-agent.cert"
 ee_key = "reference_keys/registrar-agent/registrar-agent.key"
-registrar_certificate = "reference_keys/registrar/certificate-authority/registrar-ca.cert"
-registrar_url = "http://localhost:3001"
+registrar_certificate = "reference_keys/registrar/signing-authority/registrar.cert"
+registrar_ca_certificate = "reference_keys/registrar/certificate-authority/registrar-ca.cert"
+registrar_url = "https://localhost:3001"
+pledge_url = "http://localhost:3002"
 bootstrap_serials = ["00-D0-E5-F2-00-02"]
 
 [pledge]

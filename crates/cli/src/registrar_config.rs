@@ -9,6 +9,9 @@ use crate::validate::Validate;
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct RegistrarConfig {
+    /// IP address to listen on. Defaults to loopback; set "0.0.0.0" to serve other hosts.
+    #[serde(default = "crate::util::default_bind_address")]
+    pub bind_address: String,
     pub port: String,
     pub ca_certificate: RelativePathBuf,
     pub ca_key: RelativePathBuf,
@@ -17,12 +20,16 @@ pub struct RegistrarConfig {
     pub reg_agt_ee_cert: RelativePathBuf,
     /// Trust anchor for pledge IDevIDs: the manufacturer CA that issues them.
     pub idevid_ca_certificate: RelativePathBuf,
+    /// HTTPS URL of the MASA.
     pub masa_url: String,
+    /// Trust anchor for the MASA's TLS certificate.
+    pub masa_ca_certificate: RelativePathBuf,
 }
 
 impl Default for RegistrarConfig {
     fn default() -> Self {
         Self {
+            bind_address: crate::util::default_bind_address(),
             port: "3001".to_owned(),
             reg_agt_ee_cert: RelativePathBuf::from(
                 "/etc/open-brski/conf/registrar-agent/ee_certificate.cert",
@@ -42,7 +49,10 @@ impl Default for RegistrarConfig {
             idevid_ca_certificate: RelativePathBuf::from(
                 "/etc/open-brski/conf/registrar/idevid-ca.cert",
             ),
-            masa_url: "http://localhost:3000".to_owned(),
+            masa_url: "https://localhost:3000".to_owned(),
+            masa_ca_certificate: RelativePathBuf::from(
+                "/etc/open-brski/conf/registrar/masa-ca.cert",
+            ),
         }
     }
 }
@@ -54,19 +64,31 @@ impl Validate for RegistrarConfig {
         }
 
         if !self.ca_certificate.relative().exists() {
-            return Err(anyhow!("ee_certificate is empty or not exist".to_owned()));
+            return Err(anyhow!("registrar: ca_certificate does not exist"));
         }
 
         if !self.ca_key.relative().exists() {
-            return Err(anyhow!("ee_certificate is empty or not exist".to_owned()));
+            return Err(anyhow!("registrar: ca_key does not exist"));
         }
 
         if !self.registrar_certificate.relative().exists() {
-            return Err(anyhow!("ee_certificate is empty or not exist".to_owned()));
+            return Err(anyhow!("registrar: registrar_certificate does not exist"));
         }
 
         if !self.registrar_key.relative().exists() {
-            return Err(anyhow!("ee_certificate is empty or not exist".to_owned()));
+            return Err(anyhow!("registrar: registrar_key does not exist"));
+        }
+
+        if !self.reg_agt_ee_cert.relative().exists() {
+            return Err(anyhow!("registrar: reg_agt_ee_cert does not exist"));
+        }
+
+        if !self.masa_ca_certificate.relative().exists() {
+            return Err(anyhow!("registrar: masa_ca_certificate does not exist"));
+        }
+
+        if !self.masa_url.starts_with("https://") {
+            return Err(anyhow!("registrar: masa_url must be an https:// URL"));
         }
 
         if !self.idevid_ca_certificate.relative().exists() {

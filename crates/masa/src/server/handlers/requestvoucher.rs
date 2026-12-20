@@ -61,16 +61,17 @@ pub async fn handle_requestvoucher(
 
     event!(Level::DEBUG, "RVR: {:#?}", rvr);
 
-    let pvr = check_rvr(&state.config, &token_type, &rvr, &rvr_chain)?;
+    let (pvr, domain_ca) = check_rvr(&state.config, &token_type, &rvr, &rvr_chain)?;
 
     event!(Level::INFO, "Building voucher");
-    // Everything the voucher states comes from the pledge-signed PVR.
+    // The voucher states what the pledge signed in its PVR and pins the domain CA that issued
+    // the registrar certificate the pledge was shown.
     let voucher_details = VoucherArtifactDetails {
         assertion: pvr.details.assertion,
         serial_number: pvr.details.serial_number,
         nonce: pvr.details.nonce,
         created_on: Some(chrono::Utc::now()),
-        pinned_domain_cert: pvr.details.agent_provided_proximity_registrar_cert,
+        pinned_domain_cert: Some(domain_ca.into()),
         ..Default::default()
     };
 
@@ -114,7 +115,7 @@ pub(crate) fn check_rvr(
     token_type: &TokenType,
     rvr: &VoucherRequest,
     rvr_chain: &[Vec<u8>],
-) -> Result<VoucherRequest, ServerError> {
+) -> Result<(VoucherRequest, openssl::x509::X509), ServerError> {
     let forbidden = |msg: &str| ServerError::Forbidden(msg.to_string());
 
     // 1. The RVR carries the PVR, signed by an IDevID that this vendor issued.
@@ -148,11 +149,22 @@ pub(crate) fn check_rvr(
         .agent_provided_proximity_registrar_cert
         .as_ref()
         .ok_or_else(|| forbidden("PVR has no agent-provided-proximity-registrar-cert"))?;
-    let proximity: openssl::x509::X509 = (**proximity).clone();
-    verify_chain(&[proximity], rvr_chain)
-        .map_err(|_| forbidden("RVR signer is not the registrar the pledge was shown"))?;
+    let signer = rvr_chain
+        .first()
+        .ok_or_else(|| forbidden("RVR carries an empty certificate chain"))?;
+    if proximity.to_der()? != *signer {
+        return Err(forbidden(
+            "RVR signer is not the registrar the pledge was shown",
+        ));
+    }
 
-    Ok(pvr)
+    // 4. The domain to pin: the top of the registrar's chain, which must have issued it
+    //    (BRSKI-PRM section 7.6: the pledge validates the registrar certificate with it).
+    let domain_ca = openssl::x509::X509::from_der(rvr_chain.last().unwrap_or(signer))?;
+    verify_chain(std::slice::from_ref(&domain_ca), rvr_chain)
+        .map_err(|_| forbidden("Registrar certificate chain does not verify"))?;
+
+    Ok((pvr, domain_ca))
 }
 
 #[cfg(test)]
@@ -186,6 +198,7 @@ mod tests {
             ca_certificate: certs.vendor_ca.0.clone(),
             masa_certificate: certs.vendor.0.clone(),
             masa_key: certs.vendor.1.private_key_to_pkcs8().unwrap(),
+            tls_server: None,
         };
         Setup {
             config,
@@ -198,8 +211,7 @@ mod tests {
         let mut details = VoucherRequestArtifactDetails::default();
         details.serial_number = SERIAL.to_string();
         details.nonce = Some(b"42".to_vec());
-        details.agent_provided_proximity_registrar_cert =
-            Some(s.certs.registrar_ca.0.clone().into());
+        details.agent_provided_proximity_registrar_cert = Some(s.certs.registrar.0.clone().into());
         let mut header = HeaderSet::new();
         header.set_algorithm("ES256", true);
         header.set_x509_certificate_chain(&[idevid.0.to_der().unwrap()], true);
@@ -221,28 +233,55 @@ mod tests {
         VoucherRequest { details }
     }
 
+    /// Checks `rvr` as signed by `registrar` with the chain `[registrar, ca]`.
+    fn check_with_ca(
+        s: &Setup,
+        rvr: &VoucherRequest,
+        registrar: &X509,
+        ca: &X509,
+    ) -> Result<(VoucherRequest, X509), ServerError> {
+        check_rvr(
+            &s.config,
+            &COSE,
+            rvr,
+            &[registrar.to_der().unwrap(), ca.to_der().unwrap()],
+        )
+    }
+
     fn check(
         s: &Setup,
         rvr: &VoucherRequest,
         registrar: &X509,
-    ) -> Result<VoucherRequest, ServerError> {
-        check_rvr(&s.config, &COSE, rvr, &[registrar.to_der().unwrap()])
+    ) -> Result<(VoucherRequest, X509), ServerError> {
+        let ca = if registrar.to_der().unwrap() == s.certs.registrar.0.to_der().unwrap() {
+            &s.certs.registrar_ca.0
+        } else {
+            &s.attacker.registrar_ca.0
+        };
+        check_with_ca(s, rvr, registrar, ca)
     }
 
     #[test]
-    fn accepts_genuine_rvr_and_pins_proximity_cert() {
+    fn accepts_genuine_rvr_and_pins_domain_ca() {
         let s = setup();
-        let pvr = check(
+        let (_, pinned) = check(
             &s,
             &rvr(signed_pvr(&s, &s.certs.pledge)),
             &s.certs.registrar.0,
         )
         .unwrap();
-        let pinned = pvr.details.agent_provided_proximity_registrar_cert.unwrap();
         assert_eq!(
             pinned.to_der().unwrap(),
             s.certs.registrar_ca.0.to_der().unwrap()
         );
+    }
+
+    #[test]
+    fn rejects_a_foreign_ca_on_top_of_the_shown_registrar() {
+        let s = setup();
+        // The attacker cannot make the MASA pin its own CA for a registrar it did not issue.
+        let r = rvr(signed_pvr(&s, &s.certs.pledge));
+        assert!(check_with_ca(&s, &r, &s.certs.registrar.0, &s.attacker.registrar_ca.0).is_err());
     }
 
     #[test]

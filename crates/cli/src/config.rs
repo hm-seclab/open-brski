@@ -3,8 +3,10 @@ use serde::{Deserialize, Serialize};
 use crate::cli::{Cli, OperatingMode};
 
 pub use crate::{
-    masa_config::MasaConfig, pledge_config::PledgeConfig,
-    registrar_agent_config::RegistrarAgentConfig, registrar_config::RegistrarConfig,
+    masa_config::MasaConfig,
+    pledge_config::{PledgeConfig, PledgeDataFormat},
+    registrar_agent_config::RegistrarAgentConfig,
+    registrar_config::RegistrarConfig,
 };
 use crate::{
     masa_config::NullableMasaConfig, pledge_config::NullablePledgeConfig,

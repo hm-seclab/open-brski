@@ -25,7 +25,7 @@ pub async fn init(State(state): State<ServerState>) -> Result<(), ServerError> {
 
     event!(Level::INFO, "Discovered pledges: {:#?}", pledges);
 
-    let example_pledge = pledges.first().unwrap();
+    let example_pledge = pledges.first().ok_or(ServerError::BadRequest)?;
 
     let ctx = client::request_pledge_ctx(&state, example_pledge).await?;
 

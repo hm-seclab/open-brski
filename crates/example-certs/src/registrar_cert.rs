@@ -69,14 +69,22 @@ pub fn generate_owner_cert(
     );
 
     params.distinguished_name = dn;
-    // what
-    params.is_ca = rcgen::IsCa::NoCa;
+    params.is_ca = rcgen::IsCa::ExplicitNoCa;
 
-    params.key_usages = vec![rcgen::KeyUsagePurpose::KeyCertSign];
-
-    params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::Other(
-        [1, 3, 6, 1, 5, 5, 7, 3, 28].to_vec(),
-    )];
+    // The registrar's EE certificate signs artifacts and serves TLS to the agent, and the registrar
+    // uses it as TLS client certificate towards the MASA (BRSKI-PRM section 6.3).
+    params.key_usages = vec![rcgen::KeyUsagePurpose::DigitalSignature];
+    params.extended_key_usages = vec![
+        rcgen::ExtendedKeyUsagePurpose::ServerAuth,
+        rcgen::ExtendedKeyUsagePurpose::ClientAuth,
+        // id-kp-cmcRA, RFC 6402: marks the certificate as a registration authority (RFC 8995 2.3.2)
+        rcgen::ExtendedKeyUsagePurpose::Other([1, 3, 6, 1, 5, 5, 7, 3, 28].to_vec()),
+    ];
+    // Hostnames for TLS in the local demo setup.
+    params.subject_alt_names = vec![
+        rcgen::SanType::DnsName(rcgen::string::Ia5String::try_from("localhost").unwrap()),
+        rcgen::SanType::IpAddress(std::net::IpAddr::from([127, 0, 0, 1])),
+    ];
 
     // key pair
 

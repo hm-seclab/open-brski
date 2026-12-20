@@ -1,7 +1,6 @@
 use crate::parsed_config::ParsedConfig;
 use axum::Router;
 use common::error::AppError;
-use reqwest::Client;
 use tower_http::trace::TraceLayer;
 
 use super::handlers::brski_routes;
@@ -13,7 +12,7 @@ pub struct ServerState {
 }
 
 pub async fn get_app(config: &ParsedConfig) -> anyhow::Result<Router<()>, AppError> {
-    let client = Client::new();
+    let client = config.masa_client.clone();
 
     let state = ServerState {
         config: config.clone(),

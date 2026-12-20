@@ -71,7 +71,6 @@ mod tests {
                 port = "8083"
                 bootstrap_serials = ["example"]
                 autodiscover = true
-                use_tls = true
             "#,
             )?;
 
@@ -84,7 +83,6 @@ mod tests {
             assert_eq!(config.registrar_agent.port, "8083");
             assert_eq!(config.registrar_agent.bootstrap_serials, vec!["example"]);
             assert!(config.registrar_agent.autodiscover);
-            assert!(config.registrar_agent.use_tls);
 
             Ok(())
         });

@@ -103,12 +103,16 @@ registrar_certificate = "reference_keys/registrar/signing-authority/registrar.ce
 registrar_key = "reference_keys/registrar/signing-authority/registrar.key"
 reg_agt_ee_cert = "reference_keys/registrar-agent/registrar-agent.cert"
 idevid_ca_certificate = "reference_keys/masa/certificate-authority/vendor-ca.cert"
+masa_url = "https://localhost:3000"
+masa_ca_certificate = "reference_keys/masa/certificate-authority/vendor-ca.cert"
 
 [registrar_agent]
 ee_certificate = "reference_keys/registrar-agent/registrar-agent.cert"
 ee_key = "reference_keys/registrar-agent/registrar-agent.key"
-registrar_certificate = "reference_keys/registrar/certificate-authority/registrar-ca.cert"
-registrar_url = "http://localhost:3001"
+registrar_certificate = "reference_keys/registrar/signing-authority/registrar.cert"
+registrar_ca_certificate = "reference_keys/registrar/certificate-authority/registrar-ca.cert"
+registrar_url = "https://localhost:3001"
+pledge_url = "http://localhost:3002"
 bootstrap_serials = ["00-D0-E5-F2-00-02"]
 
 [pledge]
@@ -118,7 +122,21 @@ vendor_ca_certificate = "reference_keys/masa/certificate-authority/vendor-ca.cer
 idev_id = "00-D0-E5-F2-00-02"
 ```
 
-Ports default to 3000 (MASA), 3001 (registrar), 3002 (pledge) and 3003 (registrar-agent).
+Ports default to 3000 (MASA), 3001 (registrar), 3002 (pledge) and 3003 (registrar-agent). Every
+service listens on `127.0.0.1` unless its section sets `bind_address`. The pledge's
+`data_format` is `cbor` (COSE) or `json` (JWS); `scripts/smoke-test.sh` runs both.
+
+### Transport security
+
+| Connection | Protection |
+|---|---|
+| Registrar-agent → registrar | TLS 1.3, mutual: the agent trusts only `registrar_ca_certificate`; the registrar accepts only the certificate in `reg_agt_ee_cert` |
+| Registrar → MASA | TLS 1.3, mutual: the registrar trusts only `masa_ca_certificate`; the MASA accepts only `registrar_ee_certificate` |
+| Registrar-agent → pledge | plain HTTP, as in BRSKI-PRM: every artifact is signed and checked as below |
+| Operator → registrar-agent (`/init`) | plain HTTP on loopback |
+
+The registrar uses its EE certificate for TLS and for signing (BRSKI-PRM section 6.3). The system
+root store is never used.
 
 ### Trust model
 
@@ -130,8 +148,9 @@ only accepted if it chains to a trust anchor from the receiver's configuration:
 | Registrar | Pledge voucher request, enroll request | `idevid_ca_certificate` (manufacturer CA) |
 | Registrar | agent-signed-data | `reg_agt_ee_cert`, itself issued by the registrar CA |
 | MASA | Pledge voucher request inside the RVR | `ca_certificate` (vendor CA) |
-| MASA | Registrar voucher request | the proximity certificate the pledge signed |
-| Pledge | Voucher | `vendor_ca_certificate` |
+| MASA | Registrar voucher request | signed by the proximity certificate the pledge signed; the MASA pins the domain CA on top of that chain |
+| Pledge | Voucher (MASA signature) | `vendor_ca_certificate` |
+| Pledge | Voucher (registrar signature, JWS) | the voucher's pinned-domain-cert, signed by the registrar certificate from the PVR trigger |
 | Pledge | LDevID, CA certificates | the voucher's pinned-domain-cert |
 
 On top, serial numbers, nonces and the agent-signed-data are checked as in RFC 8995 section 5.5
@@ -140,19 +159,14 @@ CA and with the serial number from the verified IDevID.
 
 ### Known limitations
 
-- **No TLS.** All components talk plain HTTP and listen on all interfaces. Run them only on an
-  isolated test network.
-- Endpoints other than voucher and enroll requests (status reports, CA certificates on the
-  registrar) do not authenticate the caller.
 - COSE vouchers carry no registrar signature: BRSKI-PRM specifies the countersigned voucher only
   for JWS. A COSE pledge therefore has no proof that the registrar holds the pinned domain's key.
-- The pledge always announces CBOR/COSE, so the smoke test does not exercise the JWS path; unit
-  tests in `crates/pledge-lib/tests/trust.rs` cover it.
-- Revocation checks are not supported; vouchers that demand them are refused. Validity periods are only checked by servers and by
-  pledges built with the `clock` feature.
+- Peers are pinned by configuration (one registrar-agent per registrar, one registrar per MASA).
+  There is no enrollment of further agents and no sales integration on the MASA.
+- Revocation checks are not supported; vouchers that demand them are refused. Validity periods
+  are only checked by servers and by pledges built with the `clock` feature.
 - The MASA URI is taken from the configuration, not from the IDevID.
-- Pledge discovery over mDNS is only simulated.
-- The JWS implementation is not fully standard-conformant; CBOR/COSE is the main format.
+- Pledge discovery over mDNS is not implemented: the agent bootstraps the pledge at `pledge_url`.
 - The servers depend on OpenSSL; `pledge-lib` does not.
 
 ### Repository layout

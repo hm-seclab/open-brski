@@ -6,24 +6,40 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct RegistrarAgentConfig {
+    /// IP address to listen on. Defaults to loopback; set "0.0.0.0" to serve other hosts.
+    #[serde(default = "crate::util::default_bind_address")]
+    pub bind_address: String,
     pub port: String,
     pub bootstrap_serials: Vec<String>,
     pub autodiscover: bool,
     pub autodiscover_registrar: bool,
-    pub use_tls: bool,
     pub ee_certificate: RelativePathBuf,
     pub ee_key: RelativePathBuf,
+    /// The registrar's EE certificate. The agent shows it to the pledge as
+    /// agent-provided-proximity-registrar-cert (BRSKI-PRM section 7.1).
     pub registrar_certificate: RelativePathBuf,
+    /// The domain CA: trust anchor for the registrar's TLS certificate and issuer of the agent's
+    /// and the registrar's certificates.
+    pub registrar_ca_certificate: RelativePathBuf,
+    /// HTTPS URL of the registrar. The agent authenticates with ee_certificate and trusts
+    /// registrar_certificate (the registrar's CA) as anchor.
     pub registrar_url: String,
+    /// The pledge's URL. BRSKI-PRM reaches pledges without TLS; their artifacts are signed.
+    #[serde(default = "default_pledge_url")]
+    pub pledge_url: String,
+}
+
+fn default_pledge_url() -> String {
+    "http://localhost:3002".to_owned()
 }
 
 impl Default for RegistrarAgentConfig {
     fn default() -> Self {
         Self {
+            bind_address: crate::util::default_bind_address(),
             port: "3003".to_owned(),
             bootstrap_serials: vec![],
             autodiscover: false,
-            use_tls: false,
             ee_certificate: RelativePathBuf::from(
                 "/etc/open-brski/conf/registrar-agent/ee_certificate.pem",
             ),
@@ -32,7 +48,11 @@ impl Default for RegistrarAgentConfig {
             registrar_certificate: RelativePathBuf::from(
                 "/etc/open-brski/conf/registrar/ee_certificate.pem",
             ),
-            registrar_url: "http://localhost:3001".to_owned(),
+            registrar_ca_certificate: RelativePathBuf::from(
+                "/etc/open-brski/conf/registrar/ca_certificate.pem",
+            ),
+            registrar_url: "https://localhost:3001".to_owned(),
+            pledge_url: default_pledge_url(),
         }
     }
 }
@@ -56,6 +76,18 @@ impl Validate for RegistrarAgentConfig {
 
         if !self.autodiscover_registrar && !self.registrar_certificate.relative().exists() {
             return Err(anyhow!("registrar-agent: You need to either set autodiscover_registrar or provide the registrar's ee certificate".to_owned()));
+        }
+
+        if !self.registrar_ca_certificate.relative().exists() {
+            return Err(anyhow!(
+                "registrar-agent: registrar_ca_certificate does not exist"
+            ));
+        }
+
+        if !self.registrar_url.starts_with("https://") {
+            return Err(anyhow!(
+                "registrar-agent: registrar_url must be an https:// URL"
+            ));
         }
 
         if self.autodiscover_registrar {
@@ -82,9 +114,6 @@ pub struct NullableRegistrarAgentConfig {
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub autodiscover_registrar: Option<bool>,
-    #[arg(short, long)]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub use_tls: Option<bool>,
     #[arg(long)]
     #[clap(value_parser = parse_relative_path_buf)]
     #[serde(skip_serializing_if = "Option::is_none")]

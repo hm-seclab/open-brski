@@ -34,6 +34,10 @@ tracing = "0.1.40"
 tracing-subscriber = "0.3.18"
 tower-http = { version = "0.7", features = ["trace"]}
 reqwest = { version = "0.13", features = ["json"] }
+# TLS between agent, registrar and MASA: rustls with the aws-lc-rs provider reqwest uses anyway.
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "logging"] }
+rustls-pki-types = { version = "1.16", features = ["std"] }
+axum-server = { version = "0.9", features = ["tls-rustls-no-provider"] }
 chrono = "^0.4"
 ring = { version = "0.17", features = ["less-safe-getrandom-espidf"]  }
 x509-cert = { version = "0.3", features = ["builder"]}

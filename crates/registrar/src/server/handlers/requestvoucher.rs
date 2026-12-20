@@ -104,9 +104,13 @@ pub async fn handle_requestvoucher(
     let requested_token_type =
         VoucherTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
 
+    // x5c: our certificate and the domain CA that issued it; the MASA pins that CA.
     let rvr = RegistrarVoucherRequestResponse::new(
         rvr_vra,
-        [state.config.registrar_certificate.clone()],
+        [
+            state.config.registrar_certificate.clone(),
+            state.config.ca_certificate.clone(),
+        ],
         requested_token_type,
     );
 
@@ -182,16 +186,14 @@ pub(crate) fn check_pvr(
         return Err(forbidden("PVR serial-number does not match the IDevID"));
     }
 
-    // 2. The pledge saw this registrar: the proximity cert is ours or our CA.
+    // 2. The pledge saw this registrar: the proximity cert is our EE certificate.
     let proximity = pvr
         .details
         .agent_provided_proximity_registrar_cert
         .as_ref()
         .ok_or_else(|| forbidden("PVR has no agent-provided-proximity-registrar-cert"))?;
     let proximity_der = proximity.to_der()?;
-    if proximity_der != config.registrar_certificate.to_der()?
-        && proximity_der != config.ca_certificate.to_der()?
-    {
+    if proximity_der != config.registrar_certificate.to_der()? {
         return Err(forbidden(
             "Proximity registrar certificate is not this registrar",
         ));
@@ -262,6 +264,8 @@ mod tests {
             registrar_key: certs.registrar.1.private_key_to_pkcs8().unwrap(),
             reg_agt_ee_cert: certs.registrar_agent.0.clone(),
             idevid_ca_certificate: certs.vendor_ca.0.clone(),
+            tls_server: None,
+            masa_client: reqwest::Client::new(),
         };
         Setup {
             config,
@@ -292,8 +296,7 @@ mod tests {
     fn pvr(s: &Setup) -> VoucherRequest {
         let mut details = VoucherRequestArtifactDetails::default();
         details.serial_number = SERIAL.to_string();
-        details.agent_provided_proximity_registrar_cert =
-            Some(s.certs.registrar_ca.0.clone().into());
+        details.agent_provided_proximity_registrar_cert = Some(s.certs.registrar.0.clone().into());
         details.agent_signed_data = Some(asd(&s.certs.registrar_agent.1, SERIAL));
         VoucherRequest { details }
     }
@@ -339,7 +342,7 @@ mod tests {
         let s = setup();
         let mut p = pvr(&s);
         p.details.agent_provided_proximity_registrar_cert =
-            Some(s.attacker.registrar_ca.0.clone().into());
+            Some(s.attacker.registrar.0.clone().into());
         assert!(check(&s, &p, &s.certs.pledge.0).is_err());
     }
 

@@ -4,7 +4,6 @@ use crate::{
 };
 use axum::Router;
 use common::error::AppError;
-use reqwest::Client;
 use tower_http::trace::TraceLayer;
 
 use super::handlers::brski_routes;
@@ -12,17 +11,16 @@ use super::handlers::brski_routes;
 #[derive(Clone)]
 pub struct ServerState {
     pub config: ParsedConfig,
+    /// Client for the registrar (mTLS).
     pub client: reqwest::Client,
     pub communicator: Box<dyn PledgeCommunicator>,
 }
 
 fn get_server_state(config: &ParsedConfig) -> anyhow::Result<ServerState, AppError> {
-    let client = Client::new();
-
     Ok(ServerState {
         config: config.clone(),
-        client: client.clone(),
-        communicator: Box::new(HTTPCommunicator::new(client)),
+        client: config.registrar_client.clone(),
+        communicator: Box::new(HTTPCommunicator::new(config.pledge_client.clone())),
     })
 }
 
@@ -32,7 +30,7 @@ pub fn get_state(
 ) -> anyhow::Result<ServerState, AppError> {
     Ok(ServerState {
         config: config.clone(),
-        client: Client::new(),
+        client: config.registrar_client.clone(),
         communicator,
     })
 }

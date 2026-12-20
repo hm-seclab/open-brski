@@ -33,14 +33,10 @@ pub fn generate_regagt_cert(
     );
 
     params.distinguished_name = dn;
-    // TODO we currently *must* errorusly set this to include a CA, or rcgen will not include the subject key identifier...
-    params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Constrained(0));
-
-    // todo find out what OID enabled CMS signing
-    params.extended_key_usages = vec![
-        rcgen::ExtendedKeyUsagePurpose::ClientAuth,
-        rcgen::ExtendedKeyUsagePurpose::CodeSigning,
-    ];
+    // An end-entity certificate: TLS client towards the registrar, and signing agent-signed-data.
+    params.is_ca = rcgen::IsCa::ExplicitNoCa;
+    params.key_usages = vec![rcgen::KeyUsagePurpose::DigitalSignature];
+    params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ClientAuth];
 
     // key pair
 

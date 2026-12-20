@@ -6,12 +6,26 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct PledgeConfig {
+    /// IP address to listen on. Defaults to loopback; set "0.0.0.0" to serve other hosts.
+    #[serde(default = "crate::util::default_bind_address")]
+    pub bind_address: String,
     pub port: String,
     pub idev_id: String,
     pub idevid_certificate: RelativePathBuf,
     pub idevid_privkey: RelativePathBuf,
     /// The manufacturer CA, the pledge's trust anchor for vouchers.
     pub vendor_ca_certificate: RelativePathBuf,
+    /// Format of the pledge's artifacts: "cbor" (COSE signatures) or "json" (JWS signatures).
+    #[serde(default)]
+    pub data_format: PledgeDataFormat,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PledgeDataFormat {
+    #[default]
+    Cbor,
+    Json,
 }
 
 impl Validate for PledgeConfig {
@@ -41,6 +55,7 @@ impl Validate for PledgeConfig {
 impl Default for PledgeConfig {
     fn default() -> Self {
         Self {
+            bind_address: crate::util::default_bind_address(),
             port: "3002".to_owned(),
             idev_id: "example-pledge-id".to_owned(),
             idevid_certificate: RelativePathBuf::from(
@@ -52,6 +67,7 @@ impl Default for PledgeConfig {
             vendor_ca_certificate: RelativePathBuf::from(
                 "/etc/open-brski/conf/pledge/vendor-ca.cert",
             ),
+            data_format: PledgeDataFormat::default(),
         }
     }
 }
