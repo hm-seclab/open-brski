@@ -209,12 +209,12 @@ fn prm_rvr_figure_54_verifies_and_parses() {
     assert_eq!(embedded, vector_json("prm23-fig53-pvr.json"));
     verify!(VoucherRequest, &prior, None).unwrap();
 
-    // idevid-issuer: the IDevID's AKI extnValue, but wrapped in its OCTET STRING (04 18),
-    // one byte pair more than open-brski computes (rfc8366bis section 6.3 is ambiguous here).
+    // idevid-issuer: the IDevID's AKI extnValue OCTET STRING, header (04 18) included, byte
+    // for byte what open-brski computes (rfc8366bis section 6.3).
     let own = trust::idevid_issuer(&trust::parse(prm_idevid()).unwrap()).unwrap();
     let issuer = rvr.details.idevid_issuer.clone().unwrap();
-    assert_eq!(&issuer[..2], &[0x04, own.len() as u8]);
-    assert_eq!(&issuer[2..], &own[..]);
+    assert_eq!(&issuer[..2], &[0x04, 0x18]);
+    assert_eq!(issuer, own);
 
     // Signed by a registrar certificate (id-kp-cmcRA) of TestCA, not the one shown to the
     // pledge in Figure 53.
@@ -377,12 +377,8 @@ fn jws_voucher_examples_figures_4_to_6() {
     trust::verify_chain(&site, &x5c(rvr.headers())).unwrap();
     let own = trust::idevid_issuer(&idevid_cert).unwrap();
     let issuer = rvr.payload().details.idevid_issuer.clone().unwrap();
-    assert_eq!(
-        &issuer[..2],
-        &[0x04, own.len() as u8],
-        "OCTET STRING wrapped"
-    );
-    assert_eq!(&issuer[2..], &own[..]);
+    assert_eq!(&issuer[..2], &[0x04, 0x18], "OCTET STRING header");
+    assert_eq!(issuer, own);
 
     // Figure 6: the voucher, MASA only. The pledge accepts MASA signature and content, and
     // then asks for the registrar signature of BRSKI-PRM, which a BRSKI voucher has not.

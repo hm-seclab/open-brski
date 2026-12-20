@@ -266,10 +266,10 @@ pub fn verify_chain_any(anchors: &[Certificate], chain: &[Vec<u8>]) -> Result<Ce
     Err(last)
 }
 
-/// The 'idevid-issuer' value of an IDevID (rfc8366bis sections 6.1 and 6.3): the full DER
-/// AuthorityKeyIdentifier extnValue, or, without one, an AuthorityKeyIdentifier whose
-/// keyIdentifier is the SHA-1 of the public key (RFC 5280 section 4.2.1.2, method 1), as the
-/// registrar computes it.
+/// The 'idevid-issuer' value of an IDevID (rfc8366bis sections 6.1 and 6.3): the
+/// AuthorityKeyIdentifier's extnValue OCTET STRING, tag and length included, or, without the
+/// extension, an AuthorityKeyIdentifier whose keyIdentifier is the SHA-1 of the public key
+/// (RFC 5280 section 4.2.1.2, method 1), as the registrar computes it.
 pub fn idevid_issuer(cert: &Certificate) -> Result<Vec<u8>> {
     use sha1::Digest;
     let tbs = cert.tbs_certificate();
@@ -279,15 +279,15 @@ pub fn idevid_issuer(cert: &Certificate) -> Result<Vec<u8>> {
         .flatten()
         .find(|e| e.extn_id == AUTHORITY_KEY_IDENTIFIER)
     {
-        return Ok(aki.extn_value.as_bytes().to_vec());
+        return Ok(aki.extn_value.to_der()?);
     }
     let key = tbs
         .subject_public_key_info()
         .subject_public_key
         .as_bytes()
         .ok_or_else(|| anyhow!("Malformed public key"))?;
-    // SEQUENCE { [0] IMPLICIT OCTET STRING (20 bytes) }
-    let mut aki = vec![0x30, 0x16, 0x80, 0x14];
+    // OCTET STRING { SEQUENCE { [0] IMPLICIT OCTET STRING (20 bytes) } }
+    let mut aki = vec![0x04, 0x18, 0x30, 0x16, 0x80, 0x14];
     aki.extend_from_slice(&sha1::Sha1::digest(key));
     Ok(aki)
 }

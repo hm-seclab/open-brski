@@ -229,8 +229,8 @@ fn built_rvr_has_the_shape_of_figure_54() {
             assert!(STANDARD.decode(cert.as_str().unwrap()).is_ok());
         }
     }
-    // The same PVR goes in as prior-signed-voucher-request; idevid-issuer differs only by the
-    // OCTET STRING header (04 18) that Figure 54 puts in front (rfc8366bis section 6.3).
+    // The same PVR goes in as prior-signed-voucher-request, and idevid-issuer is the same
+    // extnValue OCTET STRING, header (04 18) included (rfc8366bis section 6.3).
     let decode = |m: &Map<String, Value>, k: &str| STANDARD.decode(m[k].as_str().unwrap()).unwrap();
     assert_eq!(
         serde_json::from_slice::<Value>(&decode(&members, "prior-signed-voucher-request")).unwrap(),
@@ -238,6 +238,6 @@ fn built_rvr_has_the_shape_of_figure_54() {
     );
     assert_eq!(
         decode(&members, "idevid-issuer"),
-        decode(&fig54, "idevid-issuer")[2..]
+        decode(&fig54, "idevid-issuer")
     );
 }

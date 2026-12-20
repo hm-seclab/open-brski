@@ -167,7 +167,7 @@ fn chain_valid_at(anchor: &X509, chain: &[Vec<u8>], at: i64) -> bool {
 }
 
 /// jws-voucher-16 Figure 5, a BRSKI RVR: PVR, IDevID chain to ManufacturerCA, serial number,
-/// nonce and the OCTET STRING wrapped idevid-issuer pass; then the MASA asks for the
+/// nonce and idevid-issuer pass; then the MASA asks for the
 /// BRSKI-PRM proximity the PVR does not carry.
 #[test]
 fn masa_checks_jws_voucher_rvr_figure_5_up_to_agent_proximity() {

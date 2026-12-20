@@ -94,12 +94,15 @@ pub fn public_key_der(cert: &X509Ref) -> Result<Vec<u8>, ServerError> {
     Ok(cert.public_key()?.public_key_to_der()?)
 }
 
-/// The 'idevid-issuer' value for a pledge's IDevID (rfc8366bis sections 6.1 and 6.3): the full
-/// DER AuthorityKeyIdentifier extnValue, or, without one, an AuthorityKeyIdentifier whose
-/// keyIdentifier is the SHA-1 of the IDevID's public key (RFC 5280 section 4.2.1.2, method 1).
+/// The 'idevid-issuer' value for a pledge's IDevID (rfc8366bis sections 6.1 and 6.3): the
+/// AuthorityKeyIdentifier's extnValue OCTET STRING, tag and length included, as the examples
+/// show it (rfc8366bis section 8.3, draft-ietf-anima-brski-prm-23 Figure 54,
+/// draft-ietf-anima-jws-voucher-16 Figure 5). Without the extension it is an
+/// AuthorityKeyIdentifier whose keyIdentifier is the SHA-1 of the IDevID's public key (RFC 5280
+/// section 4.2.1.2, method 1).
 pub fn idevid_issuer(idevid_der: &[u8]) -> Result<Vec<u8>, ServerError> {
     use x509_cert::{
-        der::{asn1::ObjectIdentifier, Decode},
+        der::{asn1::ObjectIdentifier, Decode, Encode},
         Certificate,
     };
     const AUTHORITY_KEY_IDENTIFIER: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.35");
@@ -112,35 +115,32 @@ pub fn idevid_issuer(idevid_der: &[u8]) -> Result<Vec<u8>, ServerError> {
         .flatten()
         .find(|e| e.extn_id == AUTHORITY_KEY_IDENTIFIER)
     {
-        return Ok(aki.extn_value.as_bytes().to_vec());
+        return aki
+            .extn_value
+            .to_der()
+            .map_err(|_| forbidden("Can not encode the AuthorityKeyIdentifier"));
     }
     let key = tbs
         .subject_public_key_info()
         .subject_public_key
         .as_bytes()
         .ok_or_else(|| forbidden("Malformed public key"))?;
-    // SEQUENCE { [0] IMPLICIT OCTET STRING (20 bytes) }
-    let mut aki = vec![0x30, 0x16, 0x80, 0x14];
+    // OCTET STRING { SEQUENCE { [0] IMPLICIT OCTET STRING (20 bytes) } }
+    let mut aki = vec![0x04, 0x18, 0x30, 0x16, 0x80, 0x14];
     aki.extend_from_slice(&openssl::sha::sha1(key));
     Ok(aki)
 }
 
 /// Whether a received 'idevid-issuer' value names the IDevID `idevid_der`. Besides the
-/// AuthorityKeyIdentifier extnValue contents that [`idevid_issuer`] computes, the same value
-/// wrapped in its OCTET STRING (tag 0x04 and length) is accepted: rfc8366bis section 6.3 asks
-/// for "the 'extnValue' OCTET STRING", and the examples in draft-ietf-anima-brski-prm-23
-/// (Figure 54) and draft-ietf-anima-jws-voucher-16 (Figure 5) encode it with that wrapper.
+/// OCTET STRING that [`idevid_issuer`] computes, its contents alone (the DER
+/// AuthorityKeyIdentifier without tag 0x04 and length) are accepted: RFC 8995 left the format
+/// open (erratum 7263), and implementations differ.
 pub fn idevid_issuer_matches(value: &[u8], idevid_der: &[u8]) -> Result<bool, ServerError> {
+    use x509_cert::der::{asn1::OctetString, Decode};
     let own = idevid_issuer(idevid_der)?;
-    if value == own.as_slice() {
-        return Ok(true);
-    }
-    // DER OCTET STRING header for the short AKI values of IDevIDs (contents under 128 bytes).
-    Ok(own.len() < 0x80
-        && value.len() == own.len() + 2
-        && value[0] == 0x04
-        && usize::from(value[1]) == own.len()
-        && value[2..] == own[..])
+    let contents = OctetString::from_der(&own)
+        .map_err(|_| forbidden("Can not parse the AuthorityKeyIdentifier"))?;
+    Ok(value == own.as_slice() || value == contents.as_bytes())
 }
 
 /// The domainID that identifies a domain in the MASA audit-log (RFC 8995 section 5.8.2): the
@@ -257,33 +257,34 @@ mod tests {
     fn idevid_issuer_is_the_aki_extn_value_or_the_sha1_fallback() {
         let certs = example_certs::generate_certs();
         let aki = idevid_issuer(certs.pledge.0.der()).unwrap();
-        // A DER SEQUENCE holding the keyIdentifier [0], which is the vendor CA's SKI.
+        // An OCTET STRING around the SEQUENCE holding the keyIdentifier [0], the vendor CA's SKI.
         let ski = X509::from_der(certs.vendor_ca.0.der())
             .unwrap()
             .subject_key_id()
             .unwrap()
             .as_slice()
             .to_vec();
-        assert_eq!(aki[0], 0x30);
+        assert_eq!(aki[0], 0x04);
+        assert_eq!(usize::from(aki[1]), aki.len() - 2);
+        assert_eq!(aki[2], 0x30);
         assert!(aki.ends_with(&ski));
 
         // The self-made test certificates carry no AKI.
         let (ca, ca_key) = cert("ca", None);
         let (ee, _) = cert("ee", Some((&ca, &ca_key)));
         let fallback = idevid_issuer(&ee.to_der().unwrap()).unwrap();
-        assert_eq!(fallback.len(), 24);
-        assert_eq!(&fallback[..4], &[0x30, 0x16, 0x80, 0x14]);
+        assert_eq!(fallback.len(), 26);
+        assert_eq!(&fallback[..6], &[0x04, 0x18, 0x30, 0x16, 0x80, 0x14]);
     }
 
     #[test]
-    fn idevid_issuer_matches_plain_and_octet_string_wrapped() {
+    fn idevid_issuer_matches_with_and_without_the_octet_string_header() {
         let certs = example_certs::generate_certs();
         let idevid = certs.pledge.0.der();
-        let own = idevid_issuer(idevid).unwrap();
-        assert!(idevid_issuer_matches(&own, idevid).unwrap());
-        let mut wrapped = vec![0x04, own.len() as u8];
-        wrapped.extend_from_slice(&own);
+        let mut wrapped = idevid_issuer(idevid).unwrap();
+        let own = wrapped[2..].to_vec();
         assert!(idevid_issuer_matches(&wrapped, idevid).unwrap());
+        assert!(idevid_issuer_matches(&own, idevid).unwrap());
         // Wrong tag, wrong length or another IDevID's value do not match.
         wrapped[0] = 0x03;
         assert!(!idevid_issuer_matches(&wrapped, idevid).unwrap());

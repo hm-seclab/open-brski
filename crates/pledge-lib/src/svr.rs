@@ -7,6 +7,7 @@ use signeable_payload::{
     verifying_context::BasicVeryingContext, BasicSigningContext, RawSigned, Signed, Unsigned,
 };
 use tracing::{event, Level};
+use x509_cert::der::{asn1::OctetString, Decode};
 
 use crate::trust;
 
@@ -153,11 +154,18 @@ pub fn transform_svr(args: TransformSvrArgs) -> Result<VoucherArtifact, SvrError
     // rfc8366bis: a pledge MUST ensure that its IDevID AKI matches the voucher's idevid-issuer;
     // ValidityCtx compares the bytes.
     let own_issuer = trust::idevid_issuer(&idevid).failing(Voucher)?;
+    // The value is the extnValue OCTET STRING; a MASA that sends only its contents (RFC 8995
+    // left the format open, erratum 7263) names the same issuer.
+    let contents = OctetString::from_der(&own_issuer).failing(Voucher)?;
+    let own_issuer = match voucher.details.idevid_issuer.as_deref() {
+        Some(sent) if sent == contents.as_bytes() => contents.as_bytes(),
+        _ => &own_issuer,
+    };
     voucher
         .verify(Some(ValidityCtx {
             serial: Some(&args.serial_number),
             nonce: args.nonce.as_deref(),
-            idevid_issuer: Some(&own_issuer),
+            idevid_issuer: Some(own_issuer),
         }))
         .failing(Voucher)?;
     // The pinned-domain-cert becomes the domain trust anchor; without it there is no domain.

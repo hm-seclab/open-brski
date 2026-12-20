@@ -167,7 +167,10 @@ fn accepts_voucher_naming_the_pledges_idevid_issuer() {
     let c = example_certs::generate_certs();
     let own = trust::idevid_issuer(&trust::parse(c.pledge.0.der()).unwrap()).unwrap();
     let v = svr(voucher_with_issuer(&c, own.clone()), &c).unwrap();
-    assert_eq!(v.details.idevid_issuer, Some(own));
+    assert_eq!(v.details.idevid_issuer, Some(own.clone()));
+    // The AuthorityKeyIdentifier without its OCTET STRING header, as some MASAs send it.
+    assert!(svr(voucher_with_issuer(&c, own[2..].to_vec()), &c).is_ok());
+    assert!(svr(voucher_with_issuer(&c, own[1..].to_vec()), &c).is_err());
 }
 
 #[test]
@@ -190,7 +193,10 @@ fn idevid_issuer_is_the_full_aki_extension() {
         .get_extension::<x509_cert::ext::pkix::SubjectKeyIdentifier>()
         .unwrap()
         .unwrap();
-    assert_eq!(issuer[0], 0x30);
+    // OCTET STRING { SEQUENCE { [0] keyIdentifier } }, as in the example of rfc8366bis 8.3.
+    assert_eq!(issuer[0], 0x04);
+    assert_eq!(usize::from(issuer[1]), issuer.len() - 2);
+    assert_eq!(issuer[2], 0x30);
     assert!(issuer.ends_with(ski.0.as_bytes()));
 }
 

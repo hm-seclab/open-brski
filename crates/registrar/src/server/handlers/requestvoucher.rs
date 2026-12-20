@@ -763,7 +763,7 @@ mod tests {
         .unwrap();
         let issuer = rvr.details.idevid_issuer.unwrap();
         assert_eq!(issuer, idevid_issuer(&idevid).unwrap());
-        // The full AKI extnValue: SEQUENCE { [0] keyIdentifier = vendor CA SKI }.
+        // The AKI extnValue: OCTET STRING { SEQUENCE { [0] keyIdentifier = vendor CA SKI } }.
         let ski = s
             .certs
             .vendor_ca
@@ -772,7 +772,7 @@ mod tests {
             .unwrap()
             .as_slice()
             .to_vec();
-        assert_eq!(issuer[0], 0x30);
+        assert_eq!(&issuer[..4], &[0x04, 0x18, 0x30, 0x16]);
         assert!(issuer.ends_with(&ski));
         assert_eq!(rvr.details.serial_number, SERIAL);
     }
