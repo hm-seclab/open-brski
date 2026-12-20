@@ -2366,6 +2366,7 @@ dependencies = [
  "cli",
  "common",
  "dyn-clone",
+ "example-certs",
  "ietf-voucher",
  "mdns-sd",
  "openssl",

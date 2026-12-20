@@ -31,6 +31,7 @@ mdns-sd.workspace = true
 
 [dev-dependencies]
 pledge.workspace = true
+example-certs = { workspace = true, features = ["openssl"] }
 
 [lints]
 workspace = true

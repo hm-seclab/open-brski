@@ -1,5 +1,5 @@
 use brski_prm_artifacts::{ietf_voucher::VoucherRequest, issued_voucher::IssuedVoucher};
-use common::server_error::ServerError;
+use common::{media_type::same_essence, server_error::ServerError};
 use signeable_payload::signeable::raw_signed::RawSigned;
 use tracing::event;
 
@@ -74,7 +74,9 @@ pub async fn send_pvr_to_registrar(
     }
 
     if let Some(content_type) = response.headers().get(CONTENT_TYPE) {
-        if content_type != ctx.pledge_info.supported_voucher_type.as_content_type() {
+        if !content_type.to_str().is_ok_and(|c| {
+            same_essence(c, ctx.pledge_info.supported_voucher_type.as_content_type())
+        }) {
             event!(
                 tracing::Level::ERROR,
                 "Wrong content type in response: {:#?}",
@@ -105,4 +107,55 @@ pub async fn send_pvr_to_registrar(
     );
 
     Ok(raw_signed_issued_voucher)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{http::StatusCode, routing::post, Router};
+
+    /// Answers requestvoucher with an empty body and `content_type`.
+    async fn send_with_response_type(content_type: &'static str) -> Result<(), ServerError> {
+        let app = Router::new().route(
+            "/.well-known/brski/requestvoucher",
+            post(move || async move { (StatusCode::OK, [(CONTENT_TYPE, content_type)], "") }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let certs: example_certs::OpensslTestCerts = example_certs::generate_certs().into();
+        let config = ParsedConfig {
+            config: cli::config::RegistrarAgentConfig {
+                registrar_url: format!("http://{addr}"),
+                ..Default::default()
+            },
+            ee_certificate: certs.registrar_agent.0,
+            ee_key: vec![],
+            registrar_certificate: certs.registrar.0,
+            registrar_client: Client::new(),
+            pledge_client: Client::new(),
+        };
+        send_pvr_to_registrar(
+            &config,
+            RawSigned::new(vec![]),
+            &config.registrar_client,
+            &PledgeCtx::default(),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Media types compare by essence, case-insensitively and ignoring parameters (RFC 9110
+    /// section 8.3.1).
+    #[tokio::test]
+    async fn response_content_type_compares_by_essence() {
+        send_with_response_type("Application/Voucher-JWS+JSON; charset=utf-8")
+            .await
+            .unwrap();
+        assert!(matches!(
+            send_with_response_type("application/voucher+cose").await,
+            Err(ServerError::BadResponse(_))
+        ));
+    }
 }
