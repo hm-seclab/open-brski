@@ -33,7 +33,7 @@ fn write(dir: &str, name: &str, data: &[u8]) {
 
 fn main() {
     let c = example_certs::generate_certs();
-    write("fixtures", "vendor_ca.der", c.vendor_ca.0.der());
+    write("fixtures", "masa_ca.der", c.masa_ca.0.der());
     write("fixtures", "masa.der", c.vendor.0.der());
     write("fixtures", "registrar_ca.der", c.registrar_ca.0.der());
     write("fixtures", "registrar.der", c.registrar.0.der());
@@ -86,7 +86,7 @@ fn main() {
         transform_svr(TransformSvrArgs {
             raw_issued_voucher: raw.clone(),
             token_type,
-            vendor_trust_anchor: X509::try_from(c.vendor_ca.0.der().to_vec()).unwrap(),
+            vendor_trust_anchor: X509::try_from(c.masa_ca.0.der().to_vec()).unwrap(),
             serial_number: SERIAL.to_string(),
             nonce: Some(NONCE.to_vec()),
             registrar_cert: Some(X509::try_from(c.registrar.0.der().to_vec()).unwrap()),
@@ -117,7 +117,7 @@ fn main() {
     ciborium::into_writer(&request, &mut cbor).unwrap();
     write("seeds/deserialize_cbor", "request", &cbor);
 
-    let masa_chain = join_chain(&[c.vendor.0.der(), c.vendor_ca.0.der()]);
+    let masa_chain = join_chain(&[c.vendor.0.der(), c.masa_ca.0.der()]);
     let registrar_chain = join_chain(&[c.registrar.0.der(), c.registrar_ca.0.der()]);
     for target in ["pledge_verify_chain", "common_verify_chain"] {
         write(&format!("seeds/{target}"), "masa", &masa_chain);

@@ -110,7 +110,7 @@ idevid_ca_certificate = "reference_keys/masa/certificate-authority/vendor-ca.cer
 masa_url = "https://localhost:3000" # fallback if the IDevID names no MASA
 # masa_url_override = false # true: always masa_url, ignore the IDevID
 # masa_allowed_hosts = ["masa.example.com"] # MASA hosts an IDevID may name besides masa_url
-masa_ca_certificate = "reference_keys/masa/certificate-authority/vendor-ca.cert"
+masa_ca_certificate = "reference_keys/masa/certificate-authority/masa-ca.cert"
 
 [registrar_agent]
 ee_certificate = "reference_keys/registrar-agent/registrar-agent.cert"
@@ -125,7 +125,7 @@ autodiscover = false # true: find the pledge via mDNS, pledge_url is the fallbac
 [pledge]
 idevid_certificate = "reference_keys/pledge/pledge.cert"
 idevid_privkey = "reference_keys/pledge/pledge.key"
-vendor_ca_certificate = "reference_keys/masa/certificate-authority/vendor-ca.cert"
+vendor_ca_certificate = "reference_keys/masa/certificate-authority/masa-ca.cert"
 idev_id = "00-D0-E5-F2-00-02"
 mdns_advertise = true # as 00-D0-E5-F2-00-02._brski-pledge._tcp.local
 ```
@@ -254,7 +254,7 @@ only accepted if it chains to a trust anchor from the receiver's configuration:
 | Registrar | Proximity registrar certificate in the PVR | `ca_certificate` (registrar CA), with id-kp-cmcRA |
 | MASA | Pledge voucher request inside the RVR | `ca_certificate` (vendor CA) |
 | MASA | Registrar voucher request | signed by a registrar (id-kp-cmcRA) of the domain whose CA issued the proximity certificate the pledge signed; the MASA pins that CA |
-| Pledge | Voucher (MASA signature) | `vendor_ca_certificate` |
+| Pledge | Voucher (MASA signature) | `vendor_ca_certificate`: the MASA's own CA, not the one that issues IDevIDs |
 | Pledge | Voucher (registrar signature, JWS) | the voucher's pinned-domain-cert, signed by the registrar certificate from the PVR trigger |
 | Pledge | LDevID, CA certificates | the voucher's pinned-domain-cert |
 

@@ -120,6 +120,26 @@ pub fn subject_serial_number(cert: &Certificate) -> Result<String> {
         .ok_or_else(|| anyhow!("Certificate has no subject serialNumber"))
 }
 
+/// Only the MASA signs vouchers (RFC 8995 section 5.6.1), but a manufacturer may issue the MASA
+/// certificate and the IDevIDs from one CA (the examples of jws-voucher do). The pledge then
+/// tells them apart by the subject serialNumber, which every IDevID carries (RFC 8995 section
+/// 2.3.1): without this check, one extracted IDevID key signs vouchers for all pledges.
+pub fn check_masa_signer(signer: &Certificate) -> Result<()> {
+    let serial = signer
+        .tbs_certificate()
+        .subject()
+        .by_oid::<DirectoryString>(SERIAL_NUMBER);
+    ensure!(matches!(serial, Ok(None)), "Voucher signer is an IDevID");
+    Ok(())
+}
+
+/// Whether `anchor` issued `idevid`. A trust anchor for vouchers that also issues IDevIDs is
+/// weaker than a CA of its own for the MASA: every certificate it issues without a subject
+/// serialNumber can sign vouchers.
+pub fn issues_idevid(anchor: &Certificate, idevid: &Certificate) -> bool {
+    verify_issued_by(idevid, anchor).is_ok()
+}
+
 /// Whether the certificate is a registrar's (id-kp-cmcRA, RFC 8995 section 5.5.4).
 pub fn is_registrar(cert: &Certificate) -> Result<bool> {
     let eku = cert

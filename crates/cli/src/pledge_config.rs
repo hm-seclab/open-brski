@@ -13,7 +13,8 @@ pub struct PledgeConfig {
     pub idev_id: String,
     pub idevid_certificate: RelativePathBuf,
     pub idevid_privkey: RelativePathBuf,
-    /// The manufacturer CA, the pledge's trust anchor for vouchers.
+    /// The pledge's trust anchor for vouchers: the CA of the MASA certificate, or that
+    /// certificate itself. Best a CA that issues nothing else, not the one of the IDevIDs.
     pub vendor_ca_certificate: RelativePathBuf,
     /// Format of the pledge's artifacts: "cbor" (COSE signatures) or "json" (JWS signatures).
     #[serde(default)]
@@ -80,7 +81,7 @@ impl Default for PledgeConfig {
                 "/etc/open-brski/conf/registrar-agent/idevid_privkey.key",
             ),
             vendor_ca_certificate: RelativePathBuf::from(
-                "/etc/open-brski/conf/pledge/vendor-ca.cert",
+                "/etc/open-brski/conf/pledge/masa-ca.cert",
             ),
             data_format: PledgeDataFormat::default(),
             mdns_advertise: default_mdns_advertise(),

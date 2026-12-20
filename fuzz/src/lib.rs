@@ -10,7 +10,8 @@ use std::sync::LazyLock;
 pub const SERIAL: &str = "00-D0-E5-F2-00-02";
 pub const NONCE: &[u8] = b"fuzz-request-nonce";
 
-pub const VENDOR_CA: &[u8] = include_bytes!("../fixtures/vendor_ca.der");
+/// The CA of the MASA certificate, the pledge's trust anchor for vouchers.
+pub const MASA_CA: &[u8] = include_bytes!("../fixtures/masa_ca.der");
 pub const MASA: &[u8] = include_bytes!("../fixtures/masa.der");
 pub const REGISTRAR_CA: &[u8] = include_bytes!("../fixtures/registrar_ca.der");
 pub const REGISTRAR: &[u8] = include_bytes!("../fixtures/registrar.der");

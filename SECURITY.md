@@ -75,11 +75,19 @@ Not vulnerabilities, because they are documented design limits (see
 | Registrar EE key (`registrar_key`) | registrar | TLS towards agent and MASA, signing registrar voucher requests, countersigning JWS vouchers |
 | MASA key (`masa_key`) | MASA | signing vouchers and TLS towards the registrar |
 | Registrar-agent EE key (`ee_key`) | registrar-agent | TLS towards the registrar, signing agent-signed-data |
-| Vendor CA key | manufacturer, not part of any running component | issuing IDevIDs and the MASA certificate |
+| Vendor CA key | manufacturer, not part of any running component | issuing IDevIDs |
+| MASA CA key | manufacturer, not part of any running component | issuing the MASA certificate, and nothing else |
 
 The MASA does not load the vendor CA key: its configuration holds only the vendor CA *certificate*,
 which it uses to verify IDevIDs. `open-brski test-certs` writes a vendor CA key to
 `reference_keys/` only to create test certificates.
+
+The MASA certificate comes from a CA of its own, and that CA is the pledge's trust anchor for
+vouchers. If the pledge trusted the CA of the IDevIDs instead, the key of any single device could
+sign vouchers for all others. A manufacturer that still uses one CA for both is covered by a second
+check: the pledge refuses a voucher signer with a subject serialNumber, which every IDevID has
+(RFC 8995 section 2.3.1), and warns at start. Any other certificate of that CA can then sign
+vouchers, so a CA that issues only the MASA certificate remains the safe setup.
 
 ### Actors
 
@@ -95,7 +103,7 @@ which it uses to verify IDevIDs. `open-brski test-certs` writes a vendor CA key 
 - **Foreign registrar or domain.** A registrar of another domain that the agent shows to the
   pledge, or that tries to take over a pledge with a voucher or LDevID of its own.
 - **Foreign MASA.** A MASA of another manufacturer, or any party signing vouchers with a key that
-  is not certified by the pledge's vendor CA.
+  is not certified by the pledge's trust anchor for vouchers.
 - **Malicious pledge.** A device without a genuine IDevID, or with a genuine IDevID that asks for
   more than its own enrollment (another serial number, a voucher for another device).
 
@@ -207,7 +215,8 @@ and checked against an anchor it already has (`crates/pledge-lib/src/svr.rs`,
   IDevID and that contains a fresh 128-bit random nonce and the registrar certificate from the
   trigger. A forged trigger therefore only produces a PVR naming the registrar the attacker chose;
   the MASA issues a voucher for that PVR to no other registrar.
-- **Voucher.** The x5c chain of the signature must end in `vendor_ca_certificate`. The voucher must
+- **Voucher.** The x5c chain of the signature must end in `vendor_ca_certificate`, the MASA's CA, and
+  the signer must not be an IDevID (no subject serialNumber). The voucher must
   carry a `pinned-domain-cert`, the pledge's serial number and exactly the nonce of the pledge's
   outstanding request; the nonce is discarded once a voucher is accepted, so a voucher is never
   accepted twice. A voucher with `idevid-issuer` must name the AuthorityKeyIdentifier of the

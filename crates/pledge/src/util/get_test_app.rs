@@ -16,7 +16,7 @@ pub async fn get_test_app() -> anyhow::Result<Router<()>, AppError> {
             &certs.pledge.1.private_key_to_der()?,
         )?
         .private_key_to_pkcs8()?,
-        vendor_ca_certificate: certs.vendor_ca.0,
+        vendor_ca_certificate: certs.masa_ca.0,
         config: pledge_config,
         pledge_info: PledgeInfo {
             data_interchance_format: brski_prm_artifacts::token_type::DataInterchangeFormat::JSON,

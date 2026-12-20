@@ -2,12 +2,12 @@
 
 use common::pki;
 use libfuzzer_sys::fuzz_target;
-use open_brski_fuzz::{split_chain, REGISTRAR_CA, VENDOR_CA};
+use open_brski_fuzz::{split_chain, REGISTRAR_CA, MASA_CA};
 use openssl::x509::X509;
 use std::sync::LazyLock;
 
 static ANCHORS: LazyLock<Vec<X509>> = LazyLock::new(|| {
-    [VENDOR_CA, REGISTRAR_CA]
+    [MASA_CA, REGISTRAR_CA]
         .iter()
         .map(|der| X509::from_der(der).unwrap())
         .collect()

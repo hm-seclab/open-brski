@@ -51,6 +51,20 @@ pub(crate) fn parse_config(config: PledgeConfig) -> anyhow::Result<ParsedConfig,
 
     let unparsed_vendor_ca = std::fs::read(config.vendor_ca_certificate.relative())?;
     let vendor_ca_certificate = X509::from_pem(&unparsed_vendor_ca)?;
+    let issues_idevid = |anchor: &X509, idevid: &X509| -> anyhow::Result<bool> {
+        use pledge_lib::trust::{issues_idevid, parse};
+        Ok(issues_idevid(
+            &parse(anchor.to_der()?)?,
+            &parse(idevid.to_der()?)?,
+        ))
+    };
+    if issues_idevid(&vendor_ca_certificate, &idevid_cert)? {
+        tracing::warn!(
+            "vendor_ca_certificate also issued this pledge's IDevID. Use a CA that issues only \
+             the MASA certificate: any other certificate of this CA without a subject \
+             serialNumber can sign vouchers."
+        );
+    }
     let pledge_info = get_pledge_info(config.data_format);
     Ok(ParsedConfig {
         config,

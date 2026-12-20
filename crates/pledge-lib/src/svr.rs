@@ -13,8 +13,9 @@ use crate::trust;
 pub struct TransformSvrArgs {
     pub raw_issued_voucher: Vec<u8>,
     pub token_type: VoucherTokenType,
-    /// The manufacturer's CA, installed on the pledge at production. Only vouchers signed by a
-    /// MASA certificate from this CA are accepted.
+    /// The manufacturer's trust anchor for vouchers, installed on the pledge at production: the
+    /// CA of the MASA certificate, or that certificate itself. Best a CA that issues nothing
+    /// else; an IDevID (a certificate with subject serialNumber) is refused as signer anyway.
     pub vendor_trust_anchor: X509,
     /// The pledge's own serial number; the voucher must name it.
     pub serial_number: String,
@@ -144,13 +145,14 @@ pub fn transform_svr(args: TransformSvrArgs) -> Result<VoucherArtifact, SvrError
         .ok_or_else(|| anyhow::anyhow!("Voucher carries no x5c certificate chain"))
         .failing(Masa)?;
     let anchor = trust::parse(&args.vendor_trust_anchor).failing(Masa)?;
-    trust::verify_chain(&anchor, &chain).failing(Masa)?;
+    let idevid = trust::parse(&args.idevid_certificate).failing(Voucher)?;
+    // The signer must be the MASA, not just any certificate of the manufacturer.
+    let signer = trust::verify_chain(&anchor, &chain).failing(Masa)?;
+    trust::check_masa_signer(&signer).failing(Masa)?;
 
     // rfc8366bis: a pledge MUST ensure that its IDevID AKI matches the voucher's idevid-issuer;
     // ValidityCtx compares the bytes.
-    let own_issuer = trust::parse(&args.idevid_certificate)
-        .and_then(|c| trust::idevid_issuer(&c))
-        .failing(Voucher)?;
+    let own_issuer = trust::idevid_issuer(&idevid).failing(Voucher)?;
     voucher
         .verify(Some(ValidityCtx {
             serial: Some(&args.serial_number),

@@ -77,7 +77,7 @@ fn svr(raw: Vec<u8>, c: &example_certs::TestCerts) -> Result<VoucherArtifact, Sv
     transform_svr(TransformSvrArgs {
         raw_issued_voucher: raw,
         token_type: VoucherTokenType::COSE,
-        vendor_trust_anchor: x509(&c.vendor_ca.0),
+        vendor_trust_anchor: x509(&c.masa_ca.0),
         serial_number: SERIAL.to_string(),
         nonce: Some(NONCE.to_vec()),
         registrar_cert: None,
@@ -90,6 +90,57 @@ fn accepts_voucher_from_own_masa() {
     let c = example_certs::generate_certs();
     let v = svr(voucher(&c.vendor, SERIAL, &c.registrar_ca.0), &c).unwrap();
     assert_eq!(v.details.serial_number, SERIAL);
+}
+
+/// A voucher for the pledge of `c` with the right serial number and nonce, pinning an attacker's
+/// domain, signed by `signer` and checked against `anchor`.
+fn svr_signed_by(
+    signer: &(rcgen::Certificate, KeyPair),
+    anchor: &rcgen::Certificate,
+    c: &example_certs::TestCerts,
+) -> Result<VoucherArtifact, SvrError> {
+    let evil = example_certs::generate_certs();
+    transform_svr(TransformSvrArgs {
+        raw_issued_voucher: voucher(signer, SERIAL, &evil.registrar_ca.0),
+        token_type: VoucherTokenType::COSE,
+        vendor_trust_anchor: x509(anchor),
+        serial_number: SERIAL.to_string(),
+        nonce: Some(NONCE.to_vec()),
+        registrar_cert: None,
+        idevid_certificate: x509(&c.pledge.0),
+    })
+}
+
+#[test]
+fn rejects_voucher_signed_by_another_idevid() {
+    // RFC 8995 section 5.6.1: only the MASA signs vouchers. The key of any other device of the
+    // manufacturer must not do, or one extracted IDevID key takes over every pledge.
+    let c = example_certs::generate_certs();
+    let other =
+        example_certs::generate_idevid_cert("other-device", None, &c.vendor_ca.0, &c.vendor_ca.1);
+    let err = svr_signed_by(&other, &c.masa_ca.0, &c).unwrap_err();
+    assert_eq!(err.failure, VoucherFailure::Masa);
+}
+
+#[test]
+fn rejects_voucher_signer_that_is_an_idevid() {
+    // A manufacturer with one CA for the MASA and the IDevIDs (as in the jws-voucher examples):
+    // the signer's subject serialNumber tells a device from the MASA (RFC 8995 section 2.3.1).
+    let c = example_certs::generate_certs();
+    let other =
+        example_certs::generate_idevid_cert("other-device", None, &c.vendor_ca.0, &c.vendor_ca.1);
+    let err = svr_signed_by(&other, &c.vendor_ca.0, &c).unwrap_err();
+    assert_eq!(err.failure, VoucherFailure::Masa);
+    // Such an anchor is what the pledge warns about at start.
+    let idevid = trust::parse(c.pledge.0.der()).unwrap();
+    assert!(trust::issues_idevid(
+        &trust::parse(c.vendor_ca.0.der()).unwrap(),
+        &idevid
+    ));
+    assert!(!trust::issues_idevid(
+        &trust::parse(c.masa_ca.0.der()).unwrap(),
+        &idevid
+    ));
 }
 
 #[test]
@@ -197,7 +248,7 @@ fn jws_svr(
     transform_svr(TransformSvrArgs {
         raw_issued_voucher: raw,
         token_type: VoucherTokenType::JWS,
-        vendor_trust_anchor: x509(&c.vendor_ca.0),
+        vendor_trust_anchor: x509(&c.masa_ca.0),
         serial_number: SERIAL.to_string(),
         nonce: Some(NONCE.to_vec()),
         registrar_cert: Some(x509(registrar)),

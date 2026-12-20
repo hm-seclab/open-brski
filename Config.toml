@@ -14,7 +14,7 @@ registrar_key = "reference_keys/registrar/signing-authority/registrar.key"
 reg_agt_ee_cert = "reference_keys/registrar-agent/registrar-agent.cert"
 idevid_ca_certificate = "reference_keys/masa/certificate-authority/vendor-ca.cert"
 masa_url = "https://localhost:3000"
-masa_ca_certificate = "reference_keys/masa/certificate-authority/vendor-ca.cert"
+masa_ca_certificate = "reference_keys/masa/certificate-authority/masa-ca.cert"
 
 [registrar_agent]
 ee_certificate = "reference_keys/registrar-agent/registrar-agent.cert"
@@ -29,6 +29,6 @@ autodiscover = false # true: find the pledge via mDNS, pledge_url is the fallbac
 [pledge]
 idevid_certificate = "reference_keys/pledge/pledge.cert"
 idevid_privkey = "reference_keys/pledge/pledge.key"
-vendor_ca_certificate = "reference_keys/masa/certificate-authority/vendor-ca.cert"
+vendor_ca_certificate = "reference_keys/masa/certificate-authority/masa-ca.cert"
 idev_id = "00-D0-E5-F2-00-02"
 mdns_advertise = true # as 00-D0-E5-F2-00-02._brski-pledge._tcp.local
