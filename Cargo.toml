@@ -57,6 +57,8 @@ thiserror = "2"
 rcgen = { version = "0.14", features = ["crypto", "x509-parser"] }
 coset = "0.4"
 strum = { version = "0.28", features = ["derive"] }
+# Pinned: a release candidate may change its API between candidates.
+cms = { version = "=0.3.0-rc.2", default-features = false }
 
 # Crates
 cli = { path = "./crates/cli" }

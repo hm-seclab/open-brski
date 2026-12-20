@@ -123,7 +123,13 @@ fn ser_for(
 ) -> pledge_lib::ser::TransformSerResult {
     transform_ser(TransformSerArgs {
         requested_token_type: TOKEN,
-        raw_ldevid_cert: raw,
+        // Wrapped as the registrar sends it; bytes that are no certificate go in as they are.
+        raw_ldevid_cert:
+            brski_prm_artifacts::rer::response::RegistrarEnrollRequestResponse::from_certificate(
+                &raw,
+            )
+            .map(|r| r.0)
+            .unwrap_or_else(|_| raw.clone()),
         pledge_idevid_chain: vec![x509(&c.pledge.0)],
         pledge_idevid_key: c.pledge.1.serialize_der(),
         domain_trust_anchors: anchors,

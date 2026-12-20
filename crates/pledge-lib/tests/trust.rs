@@ -250,11 +250,17 @@ fn ldevid(key: &KeyPair, serial: &str, ca: &(rcgen::Certificate, KeyPair)) -> Ve
         .to_vec()
 }
 
-/// Whether the pledge accepts the LDevID `raw` from `domain`.
-fn ser(raw: Vec<u8>, pledge_key: &KeyPair, domain: &rcgen::Certificate) -> Result<(), ()> {
+/// Whether the pledge accepts the LDevID `ldevid` from `domain`, wrapped as the registrar sends
+/// it.
+fn ser(ldevid: Vec<u8>, pledge_key: &KeyPair, domain: &rcgen::Certificate) -> Result<(), ()> {
+    let enroll_response =
+        brski_prm_artifacts::rer::response::RegistrarEnrollRequestResponse::from_certificate(
+            &ldevid,
+        )
+        .unwrap();
     let result = transform_ser(TransformSerArgs {
         requested_token_type: PlainTokenType::COSE,
-        raw_ldevid_cert: raw,
+        raw_ldevid_cert: enroll_response.0,
         pledge_idevid_chain: vec![],
         pledge_idevid_key: pledge_key.serialize_der(),
         domain_trust_anchors: vec![x509(domain)],

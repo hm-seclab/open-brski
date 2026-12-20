@@ -1,6 +1,7 @@
 use anyhow::Result;
 use brski_prm_artifacts::{
     ietf_voucher::pki::X509,
+    rer,
     status::enroll::{
         response::PledgeEnrollStatusResponse,
         status::{PledgeEnrollStatus, ReasonContext},
@@ -14,6 +15,8 @@ use crate::trust;
 
 pub struct TransformSerArgs {
     pub requested_token_type: PlainTokenType,
+    /// The Enroll-Response as received (BRSKI-PRM section 7.4.2): a certs-only PKCS#7,
+    /// base64-encoded as in EST. The name stays from when it was the bare certificate.
     pub raw_ldevid_cert: Vec<u8>,
     pub pledge_idevid_chain: Vec<X509>,
     pub pledge_idevid_key: Vec<u8>,
@@ -75,8 +78,24 @@ fn verify_ldevid(args: &TransformSerArgs) -> Result<X509, EnrollFailure> {
         .map(trust::parse)
         .collect::<Result<Vec<_>>>()
         .map_err(|_| EnrollFailure::NoTrustAnchor)?;
-    let ldevid = trust::verify_chain_any(&anchors, std::slice::from_ref(&args.raw_ldevid_cert))
-        .map_err(|e| {
+    // Section 7.4.2: a certs-only PKCS#7 carrying the pledge EE certificate. Should a registrar
+    // add more, the one for the pledge's own key is the LDevID.
+    let certs = rer::response::certificates(&args.raw_ldevid_cert).map_err(|e| {
+        event!(Level::WARN, "Enroll-Response is no certs-only PKCS#7: {e}");
+        EnrollFailure::Untrusted
+    })?;
+    let raw_ldevid = certs
+        .iter()
+        .find(|der| {
+            trust::parse(der)
+                .and_then(|c| trust::certifies_key(&c, &args.pledge_idevid_key))
+                .unwrap_or(false)
+        })
+        .or(certs.first())
+        .ok_or(EnrollFailure::Untrusted)?
+        .clone();
+    let ldevid =
+        trust::verify_chain_any(&anchors, std::slice::from_ref(&raw_ldevid)).map_err(|e| {
             event!(Level::WARN, "LDevID does not verify: {e}");
             EnrollFailure::Untrusted
         })?;
@@ -86,7 +105,7 @@ fn verify_ldevid(args: &TransformSerArgs) -> Result<X509, EnrollFailure> {
     if !trust::certifies_key(&ldevid, &args.pledge_idevid_key).unwrap_or(false) {
         return Err(EnrollFailure::WrongKey);
     }
-    X509::try_from(args.raw_ldevid_cert.clone()).map_err(|_| EnrollFailure::Untrusted)
+    X509::try_from(raw_ldevid).map_err(|_| EnrollFailure::Untrusted)
 }
 
 /// Verifies the LDevID against the installed trust anchors and builds the eStatus. A rejected

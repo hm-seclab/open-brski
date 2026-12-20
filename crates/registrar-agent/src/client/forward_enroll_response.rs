@@ -14,11 +14,10 @@ pub async fn send_enroll_response_to_pledge(
     response: rer::response::RegistrarEnrollRequestResponse,
     pledge: &PledgeCtx,
 ) -> Result<RawSigned<PledgeEnrollStatus>, ServerError> {
-    let response_str = response.0.as_ref();
-
+    // Section 7.8.1: passed on exactly as the registrar sent it.
     let response = state
         .communicator
-        .send_enroll_response(response_str.to_vec(), pledge.clone())
+        .send_enroll_response(response.0, pledge.clone())
         .await?;
 
     let raw_signed: RawSigned<PledgeEnrollStatus> = RawSigned::new(response);

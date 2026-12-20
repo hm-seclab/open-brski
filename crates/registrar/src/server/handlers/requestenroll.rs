@@ -1,24 +1,21 @@
 use axum::{
     body::{Body, Bytes},
     extract::State,
-    http::{
-        header::{ACCEPT, CONTENT_TYPE},
-        HeaderMap, Response,
-    },
+    http::{header::CONTENT_TYPE, HeaderMap, Response},
 };
 
 use brski_prm_artifacts::{
     ietf_voucher::pki::X509Req,
     per::response_payload::PledgeEnrollRequest,
     rer::response::RegistrarEnrollRequestResponse,
-    token_type::{PlainTokenType, PKCS7},
+    token_type::{PlainTokenType, PKCS7_CERTS_ONLY},
 };
 use signeable_payload::signeable::{raw_signed::RawSigned, verified::Verified};
 
 use common::{
     pki::{subject_serial_number, verify_chain},
     server_error::ServerError,
-    util::is_pkcs7,
+    util::{accepted, content_type, signature_error},
 };
 use tracing::{event, Level};
 
@@ -34,24 +31,13 @@ pub async fn handle_requestenroll(
     event!(Level::INFO, "Received requestenroll request");
     event!(Level::DEBUG, "Headers: {:#?}", headers);
 
-    let content_type = headers
-        .get(CONTENT_TYPE)
-        .ok_or(ServerError::BadRequest)?
-        .to_str()
-        .map_err(|_| ServerError::BadRequest)?;
-
+    let content_type = content_type(&headers)?;
     let token_type =
         PlainTokenType::from_content_type(content_type).ok_or(ServerError::UnsupportedMediaType)?;
 
-    let accept = headers
-        .get(ACCEPT)
-        .ok_or(ServerError::BadRequest)?
-        .to_str()
-        .map_err(|_| ServerError::BadRequest)?;
-
-    is_pkcs7(accept)?;
-
-    // TODO check if accept and content type match
+    // The answer is always the certs-only PKCS#7 of section 7.4. Section 7.4 also says the
+    // Accept field SHOULD be application/jose+json, the PER's type, so that is acceptable too.
+    accepted(&headers, &[PKCS7_CERTS_ONLY, content_type])?;
 
     event!(Level::INFO, "Parsing raw signed PER from body");
     let signed_per = RawSigned::new(bytes.to_vec());
@@ -60,8 +46,10 @@ pub async fn handle_requestenroll(
         .signature_type()
         .get_sv::<PledgeEnrollRequest>()?;
 
-    let decoded: Verified<PledgeEnrollRequest> =
-        signed_per.into_verifyable_boxed(verifyer).verify(None)?;
+    let decoded: Verified<PledgeEnrollRequest> = signed_per
+        .into_verifyable_boxed(verifyer)
+        .verify(None)
+        .map_err(signature_error)?;
 
     // The PER must come from a pledge with a trusted IDevID; its serial goes into the LDevID.
     let per_chain =
@@ -102,11 +90,11 @@ pub async fn handle_requestenroll(
     event!(Level::INFO, "Created certificate for pledge");
     event!(Level::DEBUG, "Signed certificate: {:#?}", signed_cert);
 
-    let response = RegistrarEnrollRequestResponse(signed_cert.into());
+    let response = RegistrarEnrollRequestResponse::from_certificate(&signed_cert.to_der()?)?;
 
     let res: Response<Body> = axum::response::Response::builder()
-        .header(CONTENT_TYPE, PKCS7)
-        .body(response.0.to_der()?.into())
+        .header(CONTENT_TYPE, PKCS7_CERTS_ONLY)
+        .body(response.0.clone().into())
         .map_err(|e| ServerError::InternalError(e.into()))?;
 
     event!(Level::INFO, "Returning signed certificate in response");
@@ -120,7 +108,8 @@ mod tests {
     //! GHSA-h9gx-8hf8-6phv: no domain certificate for a pledge without an accepted voucher.
     use super::*;
     use crate::server::server::test_support;
-    use brski_prm_artifacts::per::response::PledgeEnrollRequestResponse;
+    use axum::http::{header::ACCEPT, StatusCode};
+    use brski_prm_artifacts::{per::response::PledgeEnrollRequestResponse, token_type::PKCS7};
     use example_certs::OpensslTestCerts;
     use openssl::{hash::MessageDigest, x509::X509ReqBuilder};
     use signeable_payload::signeable::{signing_context::BasicSigningContext, unsigned::Unsigned};
@@ -171,5 +160,113 @@ mod tests {
         state.accept(SERIAL.to_string());
         let enrolled = handle_requestenroll(State(state), headers(), per(&certs)).await;
         assert!(enrolled.is_ok());
+    }
+
+    async fn enroll(
+        certs: &OpensslTestCerts,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Result<Response<Body>, ServerError> {
+        let state = test_support::state(certs);
+        state.accept(SERIAL.to_string());
+        handle_requestenroll(State(state), headers, body).await
+    }
+
+    fn with(content_type: &str, accept: Option<&str>) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(CONTENT_TYPE, content_type.parse().unwrap());
+        if let Some(accept) = accept {
+            h.insert(ACCEPT, accept.parse().unwrap());
+        }
+        h
+    }
+
+    /// BRSKI-PRM section 7.4: the SHOULD for Accept is application/jose+json, the PER's own
+    /// type, while the response is PKCS#7. Both, and no Accept at all, must work.
+    #[tokio::test]
+    async fn accepts_pkcs7_the_per_type_or_no_accept() {
+        let certs: OpensslTestCerts = example_certs::generate_certs().into();
+        let cose = PlainTokenType::COSE.as_content_type();
+        for accept in [
+            None,
+            Some(PKCS7),
+            Some("application/pkcs7-mime; smime-type=certs-only"),
+            Some(cose),
+            Some("*/*"),
+            Some("application/jose+json, application/pkcs7-mime;q=0.5"),
+        ] {
+            let res = enroll(&certs, with(cose, accept), per(&certs)).await;
+            assert!(res.is_ok(), "Accept {accept:?}: {res:?}");
+        }
+        // Parameters and case in Content-Type do not change the artifact.
+        let res = enroll(
+            &certs,
+            with("Application/COSE+CBOR; x=1", None),
+            per(&certs),
+        )
+        .await;
+        assert!(res.is_ok());
+    }
+
+    #[tokio::test]
+    async fn refuses_unacceptable_accept_and_unknown_content_type() {
+        let certs: OpensslTestCerts = example_certs::generate_certs().into();
+        let cose = PlainTokenType::COSE.as_content_type();
+        let res = enroll(&certs, with(cose, Some("text/plain")), per(&certs)).await;
+        assert!(matches!(res, Err(ServerError::NotAcceptible)));
+        let res = enroll(&certs, with("application/json", None), per(&certs)).await;
+        assert!(matches!(res, Err(ServerError::UnsupportedMediaType)));
+    }
+
+    /// Section 7.4: "403 Forbidden: if the signature of the PER cannot be verified."
+    #[tokio::test]
+    async fn bad_per_signature_is_403() {
+        let certs: OpensslTestCerts = example_certs::generate_certs().into();
+        let mut per = per(&certs).to_vec();
+        let last = per.len() - 1;
+        per[last] ^= 1; // the signature is the last field of a COSE_Sign1
+        let res = enroll(&certs, headers(), per.into()).await;
+        assert!(matches!(res, Err(ServerError::Forbidden(_))), "{res:?}");
+    }
+
+    /// The Enroll-Resp is a certs-only PKCS#7 the pledge (pledge-lib, without OpenSSL) accepts.
+    #[tokio::test]
+    async fn enroll_response_is_certs_only_pkcs7_the_pledge_accepts() {
+        let certs: OpensslTestCerts = example_certs::generate_certs().into();
+        let res = enroll(&certs, headers(), per(&certs)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers()[CONTENT_TYPE],
+            "application/pkcs7-mime; smime-type=certs-only"
+        );
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec();
+
+        // An independent parser (OpenSSL) reads it as PKCS#7 SignedData with the certificate.
+        use base64::prelude::*;
+        let der = BASE64_STANDARD.decode(&body).unwrap();
+        let p7 = openssl::pkcs7::Pkcs7::from_der(&der).unwrap();
+        let p7_certs = p7.signed().unwrap().certificates().unwrap();
+        assert_eq!(p7_certs.len(), 1);
+
+        let result = pledge_lib::ser::transform_ser(pledge_lib::ser::TransformSerArgs {
+            requested_token_type: PlainTokenType::COSE,
+            raw_ldevid_cert: body,
+            pledge_idevid_chain: vec![certs.pledge.0.clone().into()],
+            pledge_idevid_key: certs.pledge.1.private_key_to_pkcs8().unwrap(),
+            domain_trust_anchors: vec![certs.registrar_ca.0.clone().into()],
+            serial_number: SERIAL.to_string(),
+        })
+        .unwrap();
+        assert_eq!(
+            result
+                .ldevid_cert
+                .expect("LDevID accepted")
+                .to_der()
+                .unwrap(),
+            p7_certs.get(0).unwrap().to_der().unwrap()
+        );
     }
 }

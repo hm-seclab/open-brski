@@ -27,6 +27,8 @@ anyhow = "1.0"
 tracing = "0.1.40"
 signeable-payload.workspace = true
 base64.workspace = true
+# Enroll-Resp: certs-only CMS SignedData, without OpenSSL so pledge-lib can use it.
+cms.workspace = true
 [dev-dependencies]
 example-certs = { path = "../example-certs" }
 serde_json.workspace = true

@@ -1,8 +1,7 @@
-use anyhow::anyhow;
 use brski_prm_artifacts::{
-    ietf_voucher::pki::X509, per::response_payload::PledgeEnrollRequest, rer, token_type::PKCS7,
+    per::response_payload::PledgeEnrollRequest, rer, token_type::PKCS7_CERTS_ONLY,
 };
-use common::server_error::ServerError;
+use common::{server_error::ServerError, util::is_pkcs7_certs_only};
 use signeable_payload::signeable::raw_signed::RawSigned;
 use tracing::event;
 
@@ -39,7 +38,7 @@ pub async fn send_per_to_registrar(
 
     let response = client
         .post(request_enroll_registrar_url)
-        .header(ACCEPT, PKCS7)
+        .header(ACCEPT, PKCS7_CERTS_ONLY)
         .header(
             CONTENT_TYPE,
             ctx.pledge_info.supported_token_type.as_content_type(),
@@ -58,18 +57,14 @@ pub async fn send_per_to_registrar(
         ));
     }
 
-    if response.headers().get(CONTENT_TYPE).is_none() {
-        return Err(ServerError::BadResponse(
-            "No content type in response".to_string(),
-        ));
-    }
-
-    if let Some(content_type) = response.headers().get(CONTENT_TYPE) {
-        if content_type != PKCS7 {
-            return Err(ServerError::BadResponse(
-                "Wrong content type in response".to_string(),
-            ));
-        }
+    let content_type = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .ok_or_else(|| ServerError::BadResponse("No content type in response".to_string()))?;
+    if !content_type.to_str().is_ok_and(is_pkcs7_certs_only) {
+        return Err(ServerError::BadResponse(format!(
+            "Wrong content type in response - Expected: {PKCS7_CERTS_ONLY}, Actual: {content_type:?}"
+        )));
     }
 
     let response_data = response.bytes().await?.to_vec();
@@ -84,18 +79,19 @@ pub async fn send_per_to_registrar(
         response_data.len()
     );
 
-    let certificate: X509 = response_data
-        .try_into()
-        .map_err(|_| anyhow!("Failed parsing per response data into x509"))?;
+    // Section 7.4.1 forbids changing it, so it goes to the pledge as received. Parsing it here
+    // only catches a broken response before the pledge sees it.
+    let res = rer::response::RegistrarEnrollRequestResponse(response_data);
+    let certificates = res
+        .certificates()
+        .map_err(|e| ServerError::BadResponse(e.to_string()))?;
 
     event!(tracing::Level::INFO, "Parsed PER Response Data");
     event!(
         tracing::Level::DEBUG,
-        "PER Response Data: {:?}",
-        certificate
+        "PER Response Data: {} certificate(s)",
+        certificates.len()
     );
-
-    let res = rer::response::RegistrarEnrollRequestResponse(certificate);
 
     Ok(res)
 }
