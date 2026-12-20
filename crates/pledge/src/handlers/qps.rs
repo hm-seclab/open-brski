@@ -48,10 +48,18 @@ pub async fn handle_qps(
         }
     };
 
-    pledge_lib::qps::transform_qps(args).map_err(|e| match e {
-        QpsError::BadRequest(e) => ServerError::BadRequestWithReason(e.to_string()),
-        QpsError::Forbidden(e) => ServerError::Forbidden(e.to_string()),
-        QpsError::Internal(e) => ServerError::InternalError(e),
+    pledge_lib::qps::transform_qps(args).map_err(|e| {
+        // The details stay in the log; the response names only the failed check.
+        event!(Level::WARN, "Rejecting tStatus: {e:#}");
+        match e {
+            QpsError::BadRequest(_) => {
+                ServerError::BadRequestWithReason("Unsupported or malformed tStatus".to_string())
+            }
+            QpsError::Forbidden(_) => {
+                ServerError::Forbidden("tStatus does not verify against the domain".to_string())
+            }
+            QpsError::Internal(e) => ServerError::InternalError(e),
+        }
     })
 }
 
@@ -119,6 +127,63 @@ mod tests {
             verified.payload(),
             &PledgeStatus::bootstrap(BootstrapStatus::FactoryDefault)
         );
+    }
+
+    /// Section 7.11: a tStatus whose signature does not verify is 403; neither it nor a
+    /// malformed one reveals the internal error.
+    #[tokio::test]
+    async fn bad_signature_is_403_and_errors_do_not_leak() {
+        use brski_prm_artifacts::status::pledge::status::{PledgeStatusQuery, StatusType};
+        use signeable_payload::{header::HeaderSet, BasicSigningContext, Unsigned};
+
+        let agent = example_certs::generate_certs().registrar_agent;
+        let evil = example_certs::generate_certs().registrar_agent;
+        let query = PledgeStatusQuery {
+            version: 1,
+            serial_number: cli::config::PledgeConfig::default().idev_id,
+            created_on: chrono::Utc::now(),
+            status_type: StatusType::Bootstrap,
+        };
+        let mut header = HeaderSet::new();
+        header.set_algorithm("ES256", true);
+        header.set_x509_certificate_chain(&[agent.0.der().to_vec()], true);
+        let forged = Unsigned::new(query, header)
+            .into_signeable_boxed(PlainTokenType::JOSE.signature_type().get_sv().unwrap())
+            .sign(evil.1.serialize_der(), BasicSigningContext::new())
+            .unwrap()
+            .data();
+
+        for (body, status, reason) in [
+            (
+                forged,
+                axum::http::StatusCode::FORBIDDEN,
+                "Forbidden: tStatus does not verify against the domain",
+            ),
+            (
+                b"{}".to_vec(),
+                axum::http::StatusCode::BAD_REQUEST,
+                "Bad Request: Unsupported or malformed tStatus",
+            ),
+        ] {
+            let response = get_test_app()
+                .await
+                .unwrap()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/.well-known/brski/qps")
+                        .header(CONTENT_TYPE, JOSE)
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), status);
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&body).trim_end(), reason);
+        }
     }
 
     #[tokio::test]

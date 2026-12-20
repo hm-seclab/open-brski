@@ -29,7 +29,8 @@ pub struct TransformQpsArgs {
 pub enum QpsError {
     /// 400: not a well-formed tStatus for this pledge, or a status-type the pledge can not report.
     BadRequest(anyhow::Error),
-    /// 403: the Registrar-Agent signature does not verify against the domain trust anchors.
+    /// 403: the Registrar-Agent signature does not verify, or its certificate does not chain to
+    /// the domain trust anchors.
     Forbidden(anyhow::Error),
     /// 500: the pStatus could not be signed.
     Internal(anyhow::Error),
@@ -58,7 +59,13 @@ fn verify_query(args: &TransformQpsArgs) -> Result<PledgeStatusQuery, QpsError> 
     let decoded = RawSigned::<PledgeStatusQuery>::new(args.raw_status_query.clone())
         .into_verifyable_boxed(verifier)
         .verify(Default::default())
-        .map_err(|e| QpsError::BadRequest(e.into()))?;
+        .map_err(|e| {
+            if e.is_signature_failure() {
+                QpsError::Forbidden(e.into())
+            } else {
+                QpsError::BadRequest(e.into())
+            }
+        })?;
 
     if !args.domain_trust_anchors.is_empty() {
         let chain = decoded

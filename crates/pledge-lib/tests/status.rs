@@ -48,6 +48,22 @@ macro_rules! sign {
     }};
 }
 
+/// Signs with `key` but names `cert` in x5c, so the signature does not verify.
+macro_rules! forge {
+    ($payload:expr, $cert:expr, $key:expr) => {{
+        let cert: &rcgen::Certificate = $cert;
+        let key: &KeyPair = $key;
+        let mut header = HeaderSet::new();
+        header.set_algorithm("ES256", true);
+        header.set_x509_certificate_chain(&[cert.der().to_vec()], true);
+        Unsigned::new($payload, header)
+            .into_signeable_boxed(TOKEN.signature_type().get_sv().unwrap())
+            .sign(key.serialize_der(), BasicSigningContext::new())
+            .unwrap()
+            .data()
+    }};
+}
+
 /// Verifies a status against its own x5c and returns payload and x5c.
 macro_rules! open {
     ($ty:ty, $signed:expr) => {{
@@ -287,6 +303,31 @@ fn scac_rejects_cacerts_signed_by_other_domain() {
     assert!(matches!(result, Err(ScacError::Forbidden(_))));
 }
 
+/// Section 7.7: a registrar signature that does not verify is 403, a malformed artifact 400.
+#[test]
+fn scac_bad_signature_is_forbidden_garbage_bad_request() {
+    let c = example_certs::generate_certs();
+    let evil = example_certs::generate_certs();
+    let cacerts = CaCerts {
+        x5bag: vec![x509(&c.registrar_ca.0)],
+    };
+    let result = transform_scac(TransformScacArgs {
+        token_type: TOKEN,
+        raw_cacerts: forge!(cacerts, &c.registrar.0, &evil.registrar.1),
+        pinned_domain_cert: x509(&c.registrar_ca.0),
+    });
+    assert!(matches!(result, Err(ScacError::Forbidden(_))), "{result:?}");
+    let result = transform_scac(TransformScacArgs {
+        token_type: TOKEN,
+        raw_cacerts: b"garbage".to_vec(),
+        pinned_domain_cert: x509(&c.registrar_ca.0),
+    });
+    assert!(
+        matches!(result, Err(ScacError::BadRequest(_))),
+        "{result:?}"
+    );
+}
+
 // --- qps (A18) ---
 
 fn trigger(serial: &str, status_type: StatusType) -> PledgeStatusQuery {
@@ -422,4 +463,28 @@ fn qps_rejects_tstatus_for_other_pledge_or_operation() {
         BootstrapStatus::EnrollSuccess,
     );
     assert!(matches!(result, Err(QpsError::BadRequest(_))));
+}
+
+/// Section 7.11: a Registrar-Agent signature that does not verify is 403, also before a trust
+/// anchor is installed.
+#[test]
+fn qps_bad_signature_is_forbidden() {
+    let c = example_certs::generate_certs();
+    let evil = example_certs::generate_certs();
+    for anchors in [vec![], vec![x509(&c.registrar_ca.0)]] {
+        let result = transform_qps(TransformQpsArgs {
+            token_type: TOKEN,
+            raw_status_query: forge!(
+                trigger(SERIAL, StatusType::Bootstrap),
+                &c.registrar_agent.0,
+                &evil.registrar_agent.1
+            ),
+            serial_number: SERIAL.to_string(),
+            domain_trust_anchors: anchors,
+            bootstrap_status: BootstrapStatus::EnrollSuccess,
+            sign_chain: vec![x509(&c.pledge.0)],
+            sign_key: c.pledge.1.serialize_der(),
+        });
+        assert!(matches!(result, Err(QpsError::Forbidden(_))), "{result:?}");
+    }
 }

@@ -18,8 +18,8 @@ pub struct TransformScacArgs {
 pub enum ScacError {
     /// 400: the caCerts artifact is malformed.
     BadRequest(anyhow::Error),
-    /// 403: the registrar signature or a CA certificate does not verify against the pinned
-    /// domain certificate.
+    /// 403: the registrar signature does not verify, or the registrar or a CA certificate does
+    /// not chain to the pinned domain certificate.
     Forbidden(anyhow::Error),
 }
 
@@ -47,7 +47,13 @@ pub fn transform_scac(args: TransformScacArgs) -> Result<Vec<X509>, ScacError> {
     let decoded = RawSigned::<CaCerts>::new(args.raw_cacerts)
         .into_verifyable_boxed(verifier)
         .verify(Default::default())
-        .map_err(|e| ScacError::BadRequest(e.into()))?;
+        .map_err(|e| {
+            if e.is_signature_failure() {
+                ScacError::Forbidden(e.into())
+            } else {
+                ScacError::BadRequest(e.into())
+            }
+        })?;
 
     let pinned = trust::parse(&args.pinned_domain_cert).map_err(ScacError::Forbidden)?;
     let chain = decoded

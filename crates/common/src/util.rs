@@ -58,12 +58,12 @@ pub fn accepted<'a>(headers: &HeaderMap, offers: &[&'a str]) -> Result<&'a str, 
 /// A signature that does not verify is 403 (RFC 8995 section 5.6, BRSKI-PRM sections 7.3.1 and
 /// 7.4: "not signed correctly", "signature ... cannot be verified"); other errors stay 400.
 pub fn signature_error(e: SigneableError) -> ServerError {
-    match e {
-        SigneableError::VerifyingError(_)
-        | SigneableError::JoseError(josekit::JoseError::InvalidSignature(_)) => {
-            ServerError::Forbidden(format!("Signature does not verify: {e}"))
-        }
-        e => e.into(),
+    if e.is_signature_failure() {
+        // The verifier's error stays in the log.
+        tracing::event!(tracing::Level::WARN, "Signature does not verify: {e}");
+        ServerError::Forbidden("Signature does not verify".to_string())
+    } else {
+        e.into()
     }
 }
 

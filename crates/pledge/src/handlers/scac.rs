@@ -39,9 +39,17 @@ pub async fn handle_scac(
         raw_cacerts: bytes.to_vec(),
         pinned_domain_cert: domain_trust_anchor,
     })
-    .map_err(|e| match e {
-        ScacError::BadRequest(e) => ServerError::BadRequestWithReason(e.to_string()),
-        ScacError::Forbidden(e) => ServerError::Forbidden(e.to_string()),
+    .map_err(|e| {
+        // The details stay in the log; the response names only the failed check.
+        event!(Level::WARN, "Rejecting caCerts: {e:#}");
+        match e {
+            ScacError::BadRequest(_) => {
+                ServerError::BadRequestWithReason("Malformed caCerts".to_string())
+            }
+            ScacError::Forbidden(_) => {
+                ServerError::Forbidden("caCerts do not verify against the domain".to_string())
+            }
+        }
     })?;
 
     event!(Level::INFO, "Installing {} CA certificates", ca_certs.len());

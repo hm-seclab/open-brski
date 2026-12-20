@@ -27,6 +27,18 @@ pub enum SigneableError {
     GeneralError(#[from] anyhow::Error),
 }
 
+impl SigneableError {
+    /// Whether the signature itself does not verify, as opposed to a malformed artifact.
+    pub fn is_signature_failure(&self) -> bool {
+        match self {
+            Self::VerifyingError(_) => true,
+            #[cfg(feature = "jws")]
+            Self::JoseError(josekit::JoseError::InvalidSignature(_)) => true,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Error, Debug)]
 #[cfg(feature = "cose")]
 pub struct CoseErrorWrapper(pub coset::CoseError);
