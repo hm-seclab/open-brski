@@ -77,6 +77,7 @@ pub async fn handle_tpvr(
         let mut state = state.write().await;
         state.pending_nonce = Some(result.nonce);
         state.pending_registrar_cert = Some(registrar_cert);
+        state.last_known_time = Some(result.last_known_time);
     }
     Ok(result.signed_pvr)
 }

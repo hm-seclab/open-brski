@@ -73,6 +73,7 @@ pub async fn handle_tper(
         signature_type: requested_token_type,
         pledge_idevid_key: private_key,
         pledge_idevid_chain: vec![x509],
+        last_known_time: state.read().await.last_known_time,
     };
 
     let signed = pledge_lib::tper::transform_per(args)?;

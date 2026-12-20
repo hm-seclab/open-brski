@@ -14,6 +14,9 @@ pub struct TransformTpvrResult {
     pub signed_pvr: Signed<VoucherRequest>,
     /// The nonce in the PVR. Keep it until the voucher arrives and pass it to `transform_svr`.
     pub nonce: Vec<u8>,
+    /// The created-on in the PVR. Without the `clock` feature the pledge keeps it and passes it
+    /// to `transform_per` (draft-ietf-anima-brski-prm section 7.2.2.2).
+    pub last_known_time: crate::time::LastKnownTime,
 }
 
 pub fn transform_tpvr(args: TransformTpvrArgs) -> anyhow::Result<TransformTpvrResult> {
@@ -22,6 +25,12 @@ pub fn transform_tpvr(args: TransformTpvrArgs) -> anyhow::Result<TransformTpvrRe
         trigger: args.trigger.clone(),
     })?;
     let nonce = voucher_request.details.nonce.clone().unwrap_or_default();
+    let last_known_time = crate::time::LastKnownTime::new(
+        voucher_request
+            .details
+            .created_on
+            .ok_or_else(|| anyhow::anyhow!("PVR has no created-on"))?,
+    );
 
     info!("Building tPVR response");
     let pvr_response = brski_prm_artifacts::pvr::response::PledgeVoucherRequestResponse::new(
@@ -49,6 +58,7 @@ pub fn transform_tpvr(args: TransformTpvrArgs) -> anyhow::Result<TransformTpvrRe
     Ok(TransformTpvrResult {
         signed_pvr: signed,
         nonce,
+        last_known_time,
     })
 }
 

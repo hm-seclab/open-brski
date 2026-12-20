@@ -24,6 +24,9 @@ pub struct State {
     pub pending_nonce: Option<Vec<u8>>,
     /// The registrar certificate from the last PVR trigger; it must have signed the voucher.
     pub pending_registrar_cert: Option<X509>,
+    /// The created-on of the last PVR, the time source for the PER of a pledge without
+    /// synchronized time (BRSKI-PRM section 7.2.2.2).
+    pub last_known_time: Option<pledge_lib::time::LastKnownTime>,
     /// How far bootstrapping got, as reported by qps.
     pub bootstrap: BootstrapStatus,
 }
@@ -59,6 +62,7 @@ pub async fn get_app(config: &ParsedConfig) -> anyhow::Result<Router<()>, AppErr
         trust_anchor: None,
         pending_nonce: None,
         pending_registrar_cert: None,
+        last_known_time: None,
         bootstrap: BootstrapStatus::FactoryDefault,
     };
 
