@@ -25,7 +25,8 @@ axum-server.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 serde_json.workspace = true
-signeable-payload.workspace = true
+# jws and cose: util::signature_error tells failed signatures from malformed artifacts.
+signeable-payload = { workspace = true, features = ["jws", "cose"] }
 x509-cert.workspace = true
 
 [dev-dependencies]

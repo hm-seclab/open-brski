@@ -51,7 +51,7 @@ pub async fn handle_requestauditlog(
     let log = state
         .audit_log
         .response(&pvr.details.serial_number, &domain_id(&domain_ca)?)
-        .ok_or(ServerError::NotFound)?;
+        .ok_or_else(|| ServerError::NotFound("No audit log for this device".to_string()))?;
 
     event!(Level::INFO, "Returning audit-log");
     Ok((

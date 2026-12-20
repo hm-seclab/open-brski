@@ -34,11 +34,19 @@ pub enum ServerError {
     #[error("Forbidden - Reason: {0}")]
     Forbidden(String),
 
+    #[error("Not Found - Reason: {0}")]
+    NotFound(String),
+
+    /// An upstream server (MASA) did not give a usable response.
+    #[error("Bad Gateway - Reason: {0}")]
+    BadGateway(String),
+
+    /// An upstream server (MASA) did not answer in time.
+    #[error("Gateway Timeout - Reason: {0}")]
+    GatewayTimeout(String),
+
     #[error("Not Acceptible")]
     NotAcceptible,
-
-    #[error("Not Found")]
-    NotFound,
 
     #[error("Unsupported Media Type")]
     UnsupportedMediaType,
@@ -68,7 +76,9 @@ impl ServerError {
             | Self::SerdeError(_)
             | Self::SigneableError(_) => StatusCode::BAD_REQUEST,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
-            Self::NotFound => StatusCode::NOT_FOUND,
+            Self::NotFound(_) => StatusCode::NOT_FOUND,
+            Self::BadGateway(_) => StatusCode::BAD_GATEWAY,
+            Self::GatewayTimeout(_) => StatusCode::GATEWAY_TIMEOUT,
             Self::NotAcceptible => StatusCode::NOT_ACCEPTABLE,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
@@ -86,7 +96,9 @@ impl ServerError {
             Self::SigneableError(_) => {
                 "Bad Request: signed message can not be parsed or verified".to_string()
             }
-            Self::NotFound => "Not Found".to_string(),
+            Self::NotFound(_) => "Not Found".to_string(),
+            Self::BadGateway(_) => "Bad Gateway: the MASA gave no usable response".to_string(),
+            Self::GatewayTimeout(_) => "Gateway Timeout: the MASA did not answer".to_string(),
             Self::NotAcceptible => "Not Acceptable: unsupported Accept media type".to_string(),
             Self::UnsupportedMediaType => "Unsupported Media Type".to_string(),
             Self::BadResponse(_) | Self::ReqwestError(_) => {
@@ -133,7 +145,7 @@ mod tests {
             ServerError::BadRequest,
             ServerError::NotAcceptible,
             ServerError::UnsupportedMediaType,
-            ServerError::NotFound,
+            ServerError::NotFound("unknown device".to_string()),
             ServerError::Forbidden("RVR has no agent-sign-cert".to_string()),
         ] {
             let (status, ct, body) = answer(e).await;
