@@ -5,22 +5,20 @@ edition.workspace = true
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
-[features]
-openssl = ["dep:openssl", "common/openssl"]
-
 [dependencies]
+ietf-voucher = { workspace = true, features = ["openssl", "json"] }
 common.workspace = true
 tokio.workspace = true
 anyhow.workspace = true
 reqwest.workspace = true
 cli.workspace = true
-brski-prm-artifacts.workspace = true 
+brski-prm-artifacts = { workspace = true, features = ["json", "clock"] }
 tracing.workspace = true
 chrono.workspace = true
 axum.workspace = true
 tower-http.workspace = true
-signeable-payload.workspace = true
-openssl = {workspace = true, optional = true }
+signeable-payload = { workspace = true, features = ["jws", "cose"] }
+openssl.workspace = true
 [dev-dependencies]
 example-certs = { workspace = true, features = ["openssl"] }
 

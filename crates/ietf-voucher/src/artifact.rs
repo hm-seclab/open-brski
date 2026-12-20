@@ -15,6 +15,13 @@ pub struct VoucherArtifact {
 }
 
 impl VoucherArtifact {
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "meant for the pledge's nonce check, not wired up yet"
+        )
+    )]
     fn verify(&self, validity_information: Option<ValidityCtx>) -> Result<(), VoucherError> {
         self.details.verify(validity_information)
     }
@@ -130,6 +137,13 @@ impl std::fmt::Debug for VoucherArtifactDetails {
     }
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "meant for the pledge's nonce check, not wired up yet"
+    )
+)]
 impl VoucherArtifactDetails {
     /// Verifies the voucher for the given target. Vouchers without expiry date *and* without nonces are valid in this context. MASA services must make sure to make an informed security decision.
     fn verify(&self, validity_information: Option<ValidityCtx>) -> Result<(), VoucherError> {

@@ -16,12 +16,8 @@ pub enum ServerError {
 
     #[error("Bad Response - Reason: {0}")]
     BadResponse(String),
-
-    #[cfg(feature = "openssl")]
     #[error(transparent)]
     OpensslError(#[from] openssl::error::ErrorStack),
-
-    #[cfg(feature = "jws")]
     #[error(transparent)]
     JWSError(#[from] josekit::JoseError),
 

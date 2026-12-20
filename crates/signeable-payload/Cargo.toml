@@ -37,5 +37,10 @@ x509-cert.workspace = true
 example-certs = { path = "../example-certs" }
 rcgen.workspace = true
 
+# Needs both formats; `cargo test -p signeable-payload --all-features` runs it on its own.
+[[test]]
+name = "trusted_key"
+required-features = ["cose", "jws"]
+
 [lints]
 workspace = true

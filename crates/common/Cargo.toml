@@ -5,18 +5,15 @@ edition.workspace = true
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
-[features]
-jws = ["dep:josekit"]
-openssl = ["dep:openssl"]
 
 [dependencies]
 anyhow.workspace = true
 
 hyper.workspace = true
 serde.workspace = true
-josekit = {workspace = true, optional = true }
+josekit.workspace = true
 thiserror.workspace = true
-openssl = {workspace = true, optional = true }
+openssl.workspace = true
 axum.workspace = true
 brski-prm-artifacts.workspace = true
 reqwest.workspace = true

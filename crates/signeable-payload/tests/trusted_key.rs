@@ -1,6 +1,5 @@
 //! A key passed in the verifying context must be the only key used for verification, so that
 //! a signer can not substitute its own certificate in the x5c header (GHSA-h9gx-8hf8-6phv).
-#![cfg(all(feature = "cose", feature = "jws"))]
 
 use signeable_payload::{
     header::HeaderSet,

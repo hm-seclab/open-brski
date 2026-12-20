@@ -5,11 +5,8 @@ edition.workspace = true
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 [features]
-default = ["jws", "cose", "openssl", "clock"]
-openssl = ["openssl/vendored", "common/openssl", "ietf-voucher/openssl", "example-certs/openssl", "masa/openssl", "pledge/openssl", "registrar/openssl", "registrar-agent/openssl"]
-jws = ["openssl", "ietf-voucher/json", "signeable-payload/jws", "brski-prm-artifacts/json", "common/jws"]
+default = ["clock"]
 clock = ["brski-prm-artifacts/clock", "ietf-voucher/clock", "pledge-lib/clock"]
-cose = ["signeable-payload/cose"]
 
 [dependencies]
 cli.workspace = true
@@ -18,14 +15,14 @@ registrar.workspace = true
 tokio.workspace = true
 anyhow.workspace = true
 common.workspace = true
-example-certs.workspace = true
+example-certs = { workspace = true, features = ["openssl"] }
 pledge.workspace = true
 masa.workspace = true
 signeable-payload.workspace = true
 ietf-voucher.workspace = true
 brski-prm-artifacts.workspace = true
 pledge-lib.workspace = true
-openssl = { workspace = true, optional = true }
+
 
 futures = "0.3.30"
 tracing.workspace = true

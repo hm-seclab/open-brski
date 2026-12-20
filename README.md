@@ -175,11 +175,13 @@ anchors the firmware does not pass yet; the Flutter app has not been tested sinc
 
 ```sh
 cargo fmt --check
-cargo test --workspace       # the crates only build together
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --all-features
 scripts/smoke-test.sh
 ```
 
-CI runs these three on every push and pull request.
+CI runs these on every push and pull request, and also checks that every crate builds on its
+own.
 
 ### Security
 
