@@ -19,7 +19,11 @@ use signeable_payload::signeable::{
 use tracing::{event, Level};
 
 use crate::{parsed_config::ParsedConfig, server::server::ServerState};
-use common::pki::{subject_serial_number, verify_chain};
+use brski_prm_artifacts::ietf_voucher::{agent_signed_data::AgentSignedData, assertion::Assertion};
+use common::pki::{
+    has_extended_key_usage, public_key_der, subject_serial_number, verify_chain, ID_KP_CMC_RA,
+};
+use signeable_payload::signeable::verifying_context::BasicVeryingContext;
 
 // We don't trust client's to supply just any base64 encoded data, so we parse it.
 #[tracing::instrument(target = "MASA", skip(state, headers, bytes))]
@@ -64,10 +68,10 @@ pub async fn handle_requestvoucher(
     let (pvr, domain_ca) = check_rvr(&state.config, &token_type, &rvr, &rvr_chain)?;
 
     event!(Level::INFO, "Building voucher");
-    // The voucher states what the pledge signed in its PVR and pins the domain CA that issued
-    // the registrar certificate the pledge was shown.
+    // The voucher pins the domain CA that issued the registrar certificate the pledge was
+    // shown. The assertion is the MASA's own statement of what it verified, never the PVR's.
     let voucher_details = VoucherArtifactDetails {
-        assertion: pvr.details.assertion,
+        assertion: Some(Assertion::AgentProximity),
         serial_number: pvr.details.serial_number,
         nonce: pvr.details.nonce,
         created_on: Some(chrono::Utc::now()),
@@ -161,8 +165,40 @@ pub(crate) fn check_rvr(
     // 4. The domain to pin: the top of the registrar's chain, which must have issued it
     //    (BRSKI-PRM section 7.6: the pledge validates the registrar certificate with it).
     let domain_ca = openssl::x509::X509::from_der(rvr_chain.last().unwrap_or(signer))?;
-    verify_chain(std::slice::from_ref(&domain_ca), rvr_chain)
+    let registrar = verify_chain(std::slice::from_ref(&domain_ca), rvr_chain)
         .map_err(|_| forbidden("Registrar certificate chain does not verify"))?;
+
+    // 5. RFC 8995 section 5.5.4: only a registrar may ask for a voucher.
+    if !has_extended_key_usage(&registrar, ID_KP_CMC_RA)? {
+        return Err(forbidden("RVR signer is not a registrar (no id-kp-cmcRA)"));
+    }
+
+    // 6. Agent proximity (BRSKI-PRM section 7.3.1): the agent-signed-data in the PVR is signed
+    //    by the agent certificate the registrar names, that certificate belongs to the same
+    //    domain as the registrar, and it names this pledge.
+    let agent_chain: Vec<Vec<u8>> = rvr
+        .details
+        .agent_sign_cert
+        .as_ref()
+        .ok_or_else(|| forbidden("RVR has no agent-sign-cert"))?
+        .iter()
+        .map(|c| c.to_der())
+        .collect::<Result<_, _>>()?;
+    let agent = verify_chain(std::slice::from_ref(&domain_ca), &agent_chain)
+        .map_err(|_| forbidden("agent-sign-cert is not from the registrar's domain"))?;
+    let asd = pvr
+        .details
+        .agent_signed_data
+        .clone()
+        .ok_or_else(|| forbidden("PVR has no agent-signed-data"))?
+        .into_verifyable_boxed(token_type.signature_type().get_sv::<AgentSignedData>()?)
+        .verify(Some(BasicVeryingContext {
+            pub_key: Some(public_key_der(&agent)?),
+        }))
+        .map_err(|_| forbidden("agent-signed-data is not signed by agent-sign-cert"))?;
+    if asd.payload().data.serial_number != serial {
+        return Err(forbidden("agent-signed-data names a different pledge"));
+    }
 
     Ok((pvr, domain_ca))
 }
@@ -207,11 +243,45 @@ mod tests {
         }
     }
 
+    fn asd(
+        agent: &PKey<Private>,
+        serial: &str,
+    ) -> signeable_payload::signeable::raw_signed::RawSigned<AgentSignedData> {
+        let mut header = HeaderSet::new();
+        header.set_algorithm("ES256", true);
+        Unsigned::new(
+            AgentSignedData::new(chrono::Utc::now(), serial.to_string()),
+            header,
+        )
+        .into_signeable_boxed(COSE.signature_type().get_sv().unwrap())
+        .sign(
+            agent.private_key_to_pkcs8().unwrap(),
+            BasicSigningContext::new(),
+        )
+        .unwrap()
+        .into_raw()
+    }
+
     fn signed_pvr(s: &Setup, idevid: &(X509, PKey<Private>)) -> Vec<u8> {
+        signed_pvr_with(
+            idevid,
+            &s.certs.registrar.0,
+            &s.certs.registrar_agent.1,
+            SERIAL,
+        )
+    }
+
+    fn signed_pvr_with(
+        idevid: &(X509, PKey<Private>),
+        proximity: &X509,
+        agent: &PKey<Private>,
+        asd_serial: &str,
+    ) -> Vec<u8> {
         let mut details = VoucherRequestArtifactDetails::default();
         details.serial_number = SERIAL.to_string();
         details.nonce = Some(b"42".to_vec());
-        details.agent_provided_proximity_registrar_cert = Some(s.certs.registrar.0.clone().into());
+        details.agent_provided_proximity_registrar_cert = Some(proximity.clone().into());
+        details.agent_signed_data = Some(asd(agent, asd_serial));
         let mut header = HeaderSet::new();
         header.set_algorithm("ES256", true);
         header.set_x509_certificate_chain(&[idevid.0.to_der().unwrap()], true);
@@ -225,8 +295,13 @@ mod tests {
             .data()
     }
 
-    fn rvr(pvr: Vec<u8>) -> VoucherRequest {
+    fn rvr(s: &Setup, pvr: Vec<u8>) -> VoucherRequest {
+        rvr_with_agent(pvr, &s.certs.registrar_agent.0)
+    }
+
+    fn rvr_with_agent(pvr: Vec<u8>, agent: &X509) -> VoucherRequest {
         let mut details = VoucherRequestArtifactDetails::default();
+        details.agent_sign_cert = Some(vec![agent.clone().into()]);
         details.serial_number = SERIAL.to_string();
         details.nonce = Some(b"42".to_vec());
         details.prior_signed_voucher_request = Some(pvr);
@@ -266,7 +341,7 @@ mod tests {
         let s = setup();
         let (_, pinned) = check(
             &s,
-            &rvr(signed_pvr(&s, &s.certs.pledge)),
+            &rvr(&s, signed_pvr(&s, &s.certs.pledge)),
             &s.certs.registrar.0,
         )
         .unwrap();
@@ -280,28 +355,28 @@ mod tests {
     fn rejects_a_foreign_ca_on_top_of_the_shown_registrar() {
         let s = setup();
         // The attacker cannot make the MASA pin its own CA for a registrar it did not issue.
-        let r = rvr(signed_pvr(&s, &s.certs.pledge));
+        let r = rvr(&s, signed_pvr(&s, &s.certs.pledge));
         assert!(check_with_ca(&s, &r, &s.certs.registrar.0, &s.attacker.registrar_ca.0).is_err());
     }
 
     #[test]
     fn rejects_pvr_from_foreign_idevid() {
         let s = setup();
-        let r = rvr(signed_pvr(&s, &s.attacker.pledge));
+        let r = rvr(&s, signed_pvr(&s, &s.attacker.pledge));
         assert!(check(&s, &r, &s.certs.registrar.0).is_err());
     }
 
     #[test]
     fn rejects_registrar_the_pledge_was_not_shown() {
         let s = setup();
-        let r = rvr(signed_pvr(&s, &s.certs.pledge));
+        let r = rvr(&s, signed_pvr(&s, &s.certs.pledge));
         assert!(check(&s, &r, &s.attacker.registrar.0).is_err());
     }
 
     #[test]
     fn rejects_missing_pvr() {
         let s = setup();
-        let mut r = rvr(signed_pvr(&s, &s.certs.pledge));
+        let mut r = rvr(&s, signed_pvr(&s, &s.certs.pledge));
         r.details.prior_signed_voucher_request = None;
         assert!(check(&s, &r, &s.certs.registrar.0).is_err());
     }
@@ -309,11 +384,68 @@ mod tests {
     #[test]
     fn rejects_serial_or_nonce_swap() {
         let s = setup();
-        let mut r = rvr(signed_pvr(&s, &s.certs.pledge));
+        let mut r = rvr(&s, signed_pvr(&s, &s.certs.pledge));
         r.details.serial_number = "other".to_string();
         assert!(check(&s, &r, &s.certs.registrar.0).is_err());
-        let mut r = rvr(signed_pvr(&s, &s.certs.pledge));
+        let mut r = rvr(&s, signed_pvr(&s, &s.certs.pledge));
         r.details.nonce = Some(b"43".to_vec());
         assert!(check(&s, &r, &s.certs.registrar.0).is_err());
+    }
+
+    #[test]
+    fn rejects_missing_agent_signed_data_or_agent_cert() {
+        let s = setup();
+        let mut r = rvr(&s, signed_pvr(&s, &s.certs.pledge));
+        r.details.agent_sign_cert = None;
+        assert!(check(&s, &r, &s.certs.registrar.0).is_err());
+    }
+
+    #[test]
+    fn rejects_agent_signed_data_from_another_agent() {
+        let s = setup();
+        let pvr = signed_pvr_with(
+            &s.certs.pledge,
+            &s.certs.registrar.0,
+            &s.attacker.registrar_agent.1,
+            SERIAL,
+        );
+        assert!(check(&s, &rvr(&s, pvr), &s.certs.registrar.0).is_err());
+    }
+
+    #[test]
+    fn rejects_agent_from_another_domain() {
+        let s = setup();
+        // Agent-signed-data and agent-sign-cert match, but the agent is not the registrar's.
+        let pvr = signed_pvr_with(
+            &s.certs.pledge,
+            &s.certs.registrar.0,
+            &s.attacker.registrar_agent.1,
+            SERIAL,
+        );
+        let r = rvr_with_agent(pvr, &s.attacker.registrar_agent.0);
+        assert!(check(&s, &r, &s.certs.registrar.0).is_err());
+    }
+
+    #[test]
+    fn rejects_agent_signed_data_for_another_pledge() {
+        let s = setup();
+        let pvr = signed_pvr_with(
+            &s.certs.pledge,
+            &s.certs.registrar.0,
+            &s.certs.registrar_agent.1,
+            "other",
+        );
+        assert!(check(&s, &rvr(&s, pvr), &s.certs.registrar.0).is_err());
+    }
+
+    #[test]
+    fn rejects_signer_without_cmc_ra() {
+        let s = setup();
+        // The agent certificate is from the right domain but is no registrar: shown to the
+        // pledge as "registrar" and used to sign the RVR, it must still be refused.
+        let agent = &s.certs.registrar_agent.0;
+        let pvr = signed_pvr_with(&s.certs.pledge, agent, &s.certs.registrar_agent.1, SERIAL);
+        let r = rvr(&s, pvr);
+        assert!(check_with_ca(&s, &r, agent, &s.certs.registrar_ca.0).is_err());
     }
 }

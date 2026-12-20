@@ -26,6 +26,7 @@ tokio.workspace = true
 tracing.workspace = true
 serde_json.workspace = true
 signeable-payload.workspace = true
+x509-cert.workspace = true
 
 [dev-dependencies]
 example-certs.workspace = true

@@ -58,6 +58,26 @@ pub fn subject_serial_number(cert: &X509Ref) -> Result<String, ServerError> {
         .ok_or_else(|| forbidden("Certificate has no subject serialNumber"))
 }
 
+/// id-kp-cmcRA (RFC 6402): the extended key usage a BRSKI registrar certificate carries.
+pub const ID_KP_CMC_RA: &str = "1.3.6.1.5.5.7.3.28";
+
+/// Whether the certificate lists `oid` in its extendedKeyUsage extension.
+pub fn has_extended_key_usage(cert: &X509Ref, oid: &str) -> Result<bool, ServerError> {
+    use x509_cert::{
+        der::{asn1::ObjectIdentifier, Decode},
+        ext::pkix::ExtendedKeyUsage,
+        Certificate,
+    };
+    let oid = ObjectIdentifier::new(oid).map_err(|_| forbidden("Invalid OID"))?;
+    let cert = Certificate::from_der(&cert.to_der()?)
+        .map_err(|_| forbidden("Can not parse certificate"))?;
+    let eku = cert
+        .tbs_certificate()
+        .get_extension::<ExtendedKeyUsage>()
+        .map_err(|_| forbidden("Malformed extendedKeyUsage"))?;
+    Ok(eku.is_some_and(|(_, eku)| eku.0.contains(&oid)))
+}
+
 /// The certificate's public key as DER SubjectPublicKeyInfo, the form the verifiers take.
 pub fn public_key_der(cert: &X509Ref) -> Result<Vec<u8>, ServerError> {
     Ok(cert.public_key()?.public_key_to_der()?)
@@ -116,6 +136,17 @@ mod tests {
         let chain = [evil_ee.to_der().unwrap(), evil_ca.to_der().unwrap()];
         assert!(verify_chain(&[ca], &chain).is_err());
         assert!(verify_chain(&[], &[]).is_err());
+    }
+
+    #[test]
+    fn finds_cmc_ra_only_where_present() {
+        let certs = example_certs::generate_certs();
+        let eku = |c: &rcgen::Certificate| {
+            has_extended_key_usage(&X509::from_der(c.der()).unwrap(), ID_KP_CMC_RA).unwrap()
+        };
+        assert!(eku(&certs.registrar.0));
+        assert!(!eku(&certs.registrar_agent.0));
+        assert!(!eku(&certs.registrar_ca.0));
     }
 
     #[test]
