@@ -14,11 +14,12 @@ fn into_coset_header(header: HeaderSet) -> (coset::Header, coset::Header) {
     let mut unprotected = coset::HeaderBuilder::new();
     let mut protected = coset::HeaderBuilder::new();
 
-    if let Some(alg) = header.algorithm() {
+    // An algorithm COSE has no mapping for is skipped, so signing or verifying fails later.
+    if let Some(alg) = header.algorithm().and_then(match_algorithm_from_str) {
         if header.claims_set(true).contains_key("alg") {
-            protected = protected.algorithm(match_algorithm_from_str(alg).unwrap());
+            protected = protected.algorithm(alg);
         } else {
-            unprotected = unprotected.algorithm(match_algorithm_from_str(alg).unwrap());
+            unprotected = unprotected.algorithm(alg);
         }
     }
 

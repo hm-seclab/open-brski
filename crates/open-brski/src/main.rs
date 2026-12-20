@@ -19,26 +19,24 @@ async fn main() -> anyhow::Result<(), AppError> {
 
     if matches!(cli.command, cli::Command::TestCerts) {
         let certs = example_certs::generate_certs();
-        example_certs::serialize_certs(certs, current_dir().unwrap().join("reference_keys"));
+        example_certs::serialize_certs(certs, current_dir()?.join("reference_keys"));
         return Ok(());
     }
 
     let mut tasks: Vec<JoinHandle<_>> = match &cli.command {
-        cli::Command::RegistrarAgent(_) => vec![registrar_agent::start(config.registrar_agent)
-            .await
-            .unwrap()],
-        cli::Command::Registrar(_) => vec![registrar::start(config.registrar).await.unwrap()],
-        cli::Command::Masa(_) => vec![masa::start(config.masa).await.unwrap()],
-        cli::Command::Pledge(_) => vec![pledge::start(config.pledge).await.unwrap()],
+        cli::Command::RegistrarAgent(_) => {
+            vec![registrar_agent::start(config.registrar_agent).await?]
+        }
+        cli::Command::Registrar(_) => vec![registrar::start(config.registrar).await?],
+        cli::Command::Masa(_) => vec![masa::start(config.masa).await?],
+        cli::Command::Pledge(_) => vec![pledge::start(config.pledge).await?],
         cli::Command::TestCerts => unreachable!(),
         cli::Command::All => {
             vec![
-                registrar_agent::start(config.registrar_agent)
-                    .await
-                    .unwrap(),
-                registrar::start(config.registrar).await.unwrap(),
-                masa::start(config.masa).await.unwrap(),
-                pledge::start(config.pledge).await.unwrap(),
+                registrar_agent::start(config.registrar_agent).await?,
+                registrar::start(config.registrar).await?,
+                masa::start(config.masa).await?,
+                pledge::start(config.pledge).await?,
             ]
         }
     };

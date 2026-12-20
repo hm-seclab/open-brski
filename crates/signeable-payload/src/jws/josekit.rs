@@ -136,12 +136,18 @@ impl JoseSignerVerifyer {
                     .ok_or(josekit::JoseError::InvalidJwsFormat(anyhow::anyhow!(
                         "Could not get x509 certificate chain"
                     )))?;
-            let cert_chain_end = openssl::x509::X509::from_der(&cert_chain_raw[0].clone())
-                .map_err(|_| {
-                    josekit::JoseError::InvalidJwsFormat(anyhow::anyhow!(
-                        "Could not parse x509 end of certificate chain"
-                    ))
-                })?;
+            // x5c is attacker-controlled and may be an empty array.
+            let cert_chain_first =
+                cert_chain_raw
+                    .first()
+                    .ok_or(josekit::JoseError::InvalidJwsFormat(anyhow::anyhow!(
+                        "Empty x509 certificate chain"
+                    )))?;
+            let cert_chain_end = openssl::x509::X509::from_der(cert_chain_first).map_err(|_| {
+                josekit::JoseError::InvalidJwsFormat(anyhow::anyhow!(
+                    "Could not parse x509 end of certificate chain"
+                ))
+            })?;
             let pub_key = cert_chain_end
                 .public_key()
                 .map_err(|_| {
@@ -181,7 +187,10 @@ impl<T: Serialize + DeserializeOwned> SignerVerifyer<T> for JoseSignerVerifyer {
 
         match self.mode {
             Mode::General => self.sign_general(serialized, header, privkey, ctx),
-            _ => todo!(),
+            _ => Err(JoseError::InvalidJwsFormat(anyhow::anyhow!(
+                "Only General mode is supported for signing"
+            ))
+            .into()),
         }
     }
 
@@ -192,7 +201,10 @@ impl<T: Serialize + DeserializeOwned> SignerVerifyer<T> for JoseSignerVerifyer {
     ) -> Result<VerifyResult<T>, crate::error::SigneableError> {
         let (verified, header) = match self.mode {
             Mode::General => self.verify_general(signed_data, ctx),
-            _ => todo!(),
+            _ => Err(JoseError::InvalidJwsFormat(anyhow::anyhow!(
+                "Only General mode is supported for verifying"
+            ))
+            .into()),
         }?;
 
         let deserialized: T = serde_json::from_slice(verified.as_slice()).map_err(|_| {

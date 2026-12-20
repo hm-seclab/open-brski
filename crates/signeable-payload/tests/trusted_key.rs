@@ -95,3 +95,17 @@ fn cose_odd_headers_are_an_error_not_a_panic() {
         .unwrap();
     assert!(!verify(SignatureType::COSE, data, None));
 }
+
+#[test]
+fn jws_empty_x5c_is_an_error_not_a_panic() {
+    let (_, key) = example_certs::generate_certs().registrar_agent;
+    let mut header = HeaderSet::new();
+    header.set_algorithm("ES256", true);
+    header.set_x509_certificate_chain(&[] as &[Vec<u8>], true);
+    let data = Unsigned::new(PAYLOAD.to_string(), header)
+        .into_signeable_boxed(SignatureType::JWS.get_sv().unwrap())
+        .sign(key.serialize_der(), BasicSigningContext::new())
+        .unwrap()
+        .data();
+    assert!(!verify(SignatureType::JWS, data, None));
+}

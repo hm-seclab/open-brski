@@ -100,8 +100,8 @@ pub async fn handle_requestenroll(
 
     let res: Response<Body> = axum::response::Response::builder()
         .header(CONTENT_TYPE, PKCS7)
-        .body(response.0.to_der().unwrap().into())
-        .unwrap();
+        .body(response.0.to_der()?.into())
+        .map_err(|e| ServerError::InternalError(e.into()))?;
 
     event!(Level::INFO, "Returning signed certificate in response");
     event!(Level::DEBUG, "Response: {:#?}", response);

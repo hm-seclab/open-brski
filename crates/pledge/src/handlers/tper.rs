@@ -71,7 +71,7 @@ pub async fn handle_tper(
 
     info!("Building tPER response payload");
 
-    let csr = pledge_lib::csr::create_csr(&private_key);
+    let csr = pledge_lib::csr::create_csr(&private_key)?;
 
     let requested_token_type =
         PlainTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;

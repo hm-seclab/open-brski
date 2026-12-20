@@ -27,7 +27,12 @@ impl std::fmt::Debug for X509Req {
         f.debug_struct("X509Req")
             .field(
                 "csr",
-                &String::from_utf8(self.csr.to_text().unwrap()).unwrap(),
+                // The CSR comes from the network; its text form is not guaranteed to be UTF-8.
+                &self
+                    .csr
+                    .to_text()
+                    .map(|t| String::from_utf8_lossy(&t).into_owned())
+                    .unwrap_or_default(),
             )
             .field(
                 "der",

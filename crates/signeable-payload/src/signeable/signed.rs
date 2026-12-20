@@ -97,9 +97,9 @@ impl<T> From<Vec<u8>> for Signed<T> {
 impl<T> axum::response::IntoResponse for Signed<T> {
     fn into_response(self) -> axum::http::Response<axum::body::Body> {
         let mut res = axum::http::Response::new(self.raw.data().into());
-        if let Some(content_type) = self.header.content_type() {
-            res.headers_mut()
-                .insert("content-type", content_type.parse().unwrap());
+        // The content type may come from a received header, so an invalid value is dropped.
+        if let Some(content_type) = self.header.content_type().and_then(|c| c.parse().ok()) {
+            res.headers_mut().insert("content-type", content_type);
         }
         res
     }
