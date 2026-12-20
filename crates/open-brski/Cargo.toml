@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+license.workspace = true
+publish.workspace = true
+
 [features]
 default = ["clock"]
 clock = ["brski-prm-artifacts/clock", "ietf-voucher/clock", "pledge-lib/clock"]
@@ -27,7 +30,7 @@ pledge-lib.workspace = true
 futures = "0.3.30"
 tracing.workspace = true
 tracing-subscriber.workspace = true
-tracing-forest = { version = "0.3", features = ["ansi", "tokio"] }
+tracing-forest = { version = "0.3", features = ["tokio"] }
 
 
 [[bin]]

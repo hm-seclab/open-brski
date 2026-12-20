@@ -10,6 +10,8 @@ readme = "README.md"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+publish.workspace = true
+
 [features]
 json = ["dep:serde_json"]
 clock = ["chrono/now"]

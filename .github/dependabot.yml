@@ -1,0 +1,27 @@
+# Weekly update PRs; each one goes through CI like any other change.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Wait a week after a release: a compromised version is usually pulled within days.
+    cooldown:
+      default-days: 7
+    # One PR for all actions: the github/codeql-action steps must share a version.
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    # Wait a week after a release: a compromised version is usually pulled within days.
+    cooldown:
+      default-days: 7
+    # Minor and patch updates in one PR; major updates one by one, they usually need code changes.
+    groups:
+      cargo:
+        update-types: [minor, patch]
+    # Security updates come immediately, independent of this schedule.
+    open-pull-requests-limit: 10
