@@ -13,7 +13,7 @@ publish.workspace = true
 
 [features]
 
-cose = ["ciborium", "coset", "ring"]
+cose = ["ciborium", "coset", "ring", "dep:x509-cert"]
 jws = ["dep:josekit", "openssl"]
 openssl = ["dep:openssl"]
 axum = ["dep:axum"]
@@ -27,13 +27,12 @@ thiserror.workspace = true
 josekit = { workspace = true, optional = true }
 ciborium = { version = "0.2.2", optional = true }
 coset = { workspace = true, optional = true }
-tracing.workspace = true
 anyhow.workspace = true
 ring = {workspace = true, optional = true}
 base64.workspace = true
 regex = "1.10.5"
 axum = { workspace = true, optional = true}
-x509-cert.workspace = true
+x509-cert = { workspace = true, optional = true }
 
 [dev-dependencies]
 example-certs = { path = "../example-certs" }

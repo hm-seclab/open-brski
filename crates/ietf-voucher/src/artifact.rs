@@ -1,7 +1,6 @@
 use chrono::{DateTime, Utc};
-use serde_with::serde_as;
-
-use serde_with::base64::Base64;
+#[cfg(feature = "json")]
+use serde_with::{base64::Base64, serde_as};
 
 use crate::{assertion::Assertion, error::VoucherError, target::ValidityCtx};
 use serde::{Deserialize, Serialize};
@@ -232,7 +231,7 @@ impl VoucherArtifactDetails {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "openssl", feature = "json"))]
 mod tests {
     use super::*;
     use crate::{artifact::VoucherArtifact, assertion::Assertion};

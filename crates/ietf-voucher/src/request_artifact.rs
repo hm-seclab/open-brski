@@ -1,6 +1,7 @@
 use core::fmt;
 
 use chrono::{DateTime, Utc};
+#[cfg(feature = "json")]
 use serde_with::{base64::Base64, serde_as};
 use signeable_payload::signeable::raw_signed::RawSigned;
 
@@ -215,7 +216,7 @@ impl fmt::Debug for VoucherRequestArtifactDetails {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "openssl", feature = "json"))]
 mod tests {
 
     use super::*;

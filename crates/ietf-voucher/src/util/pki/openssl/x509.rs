@@ -108,7 +108,7 @@ impl PartialEq for X509 {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "json"))]
 mod tests {
     use serde_json::json;
     use serde_with::serde_as;

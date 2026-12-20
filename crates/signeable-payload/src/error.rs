@@ -1,3 +1,4 @@
+#[cfg(feature = "cose")]
 use core::fmt::Display;
 use thiserror::Error;
 #[derive(Error, Debug)]

@@ -2787,7 +2787,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
- "tracing",
  "x509-cert",
 ]
 

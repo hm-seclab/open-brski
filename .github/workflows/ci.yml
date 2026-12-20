@@ -29,8 +29,16 @@ jobs:
       # Every crate must build on its own, not only with features the others switch on.
       - run: |
           for p in $(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name'); do
-            cargo check -p "$p" --all-targets --locked
+            cargo clippy -p "$p" --all-targets --locked -- -D warnings
           done
+      # Library crates on their own with no features and with each feature alone.
+      - run: |
+          check() { cargo clippy -p "$1" --all-targets --locked --no-default-features "${@:2}" -- -D warnings; }
+          for p in signeable-payload ietf-voucher brski-prm-artifacts pledge-lib; do check "$p"; done
+          for f in cose jws openssl axum; do check signeable-payload --features "$f"; done
+          for f in json clock openssl; do check ietf-voucher --features "$f"; done
+          for f in json clock; do check brski-prm-artifacts --features "$f"; done
+          check pledge-lib --features clock
       - run: cargo test --workspace --all-features --locked
       - run: scripts/smoke-test.sh
 
