@@ -6,7 +6,10 @@ use axum::{
         HeaderMap,
     },
 };
-use brski_prm_artifacts::{status::enroll::status::PledgeEnrollStatus, token_type::PlainTokenType};
+use brski_prm_artifacts::{
+    status::{enroll::status::PledgeEnrollStatus, pledge::status::BootstrapStatus},
+    token_type::PlainTokenType,
+};
 use common::{server_error::ServerError, util::is_pkcs7};
 use pledge_lib::ser::{transform_ser, TransformSerArgs};
 use signeable_payload::signeable::signed::Signed;
@@ -48,37 +51,81 @@ pub async fn handle_ser(
         .await
         .map_err(|_| ServerError::BadRequest)?;
 
-    // Install the trust anchor, whatever that means...
+    let (config, domain_trust_anchors) = {
+        let state = state.read().await;
+        (state.config.clone(), state.domain_trust_anchors())
+    };
 
-    event!(Level::INFO, "Building enroll status");
-    let enroll_status = brski_prm_artifacts::status::enroll::status::PledgeEnrollStatus::default();
-
-    let idevid_sign_cert = state.read().await.config.idevid_certificate.clone();
-    let idevid_sign_key = state.read().await.config.idevid_privkey.clone();
-
-    let domain_trust_anchor =
-        state
-            .read()
-            .await
-            .trust_anchor
-            .clone()
-            .ok_or(ServerError::Forbidden(
-                "No voucher accepted yet, so no domain to enroll in".to_string(),
-            ))?;
-    let serial_number = state.read().await.config.config.idev_id.clone();
-
+    // BRSKI-PRM section 7.8: the LDevID must chain to the installed trust anchors. A rejected one
+    // is reported in the eStatus, signed with the IDevID.
     let args: TransformSerArgs = TransformSerArgs {
-        domain_trust_anchor,
-        serial_number,
-        requested_token_type: requested_token_type.clone(),
+        domain_trust_anchors,
+        serial_number: config.config.idev_id.clone(),
+        requested_token_type,
         raw_ldevid_cert: body_bytes.to_vec(),
-        enroll_status: enroll_status.clone(),
-        pledge_idevid_chain: vec![idevid_sign_cert.clone().into()],
-        pledge_idevid_key: idevid_sign_key.clone(),
+        pledge_idevid_chain: vec![config.idevid_certificate.into()],
+        pledge_idevid_key: config.idevid_privkey,
     };
 
     let transformed = transform_ser(args)?;
-    state.write().await.ldevid_cert = Some(transformed.ldevid_cert);
+    {
+        let mut state = state.write().await;
+        match transformed.ldevid_cert {
+            Some(ldevid) => {
+                state.ldevid_cert = Some(ldevid);
+                state.bootstrap = BootstrapStatus::EnrollSuccess;
+            }
+            // Only a pledge waiting for its LDevID records the failure: a rejected
+            // Enroll-Response must not undo an enrollment or report one before a voucher.
+            None if matches!(
+                state.bootstrap,
+                BootstrapStatus::VoucherSuccess | BootstrapStatus::EnrollError
+            ) =>
+            {
+                state.bootstrap = BootstrapStatus::EnrollError;
+            }
+            None => {}
+        }
+    }
 
     Ok(transformed.signed_enroll_status)
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::{body::Body, http::Request};
+    use brski_prm_artifacts::token_type::{JOSE, PKCS7};
+    use signeable_payload::signeable::raw_signed::RawSigned;
+    use tower::ServiceExt;
+
+    use super::*;
+    use crate::util::get_test_app;
+
+    #[tokio::test]
+    async fn enroll_response_before_voucher_gets_a_signed_failure_status() {
+        let response = get_test_app()
+            .await
+            .unwrap()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/.well-known/brski/ser")
+                    .header(CONTENT_TYPE, PKCS7)
+                    .header(ACCEPT, JOSE)
+                    .body(Body::from("not a certificate"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        // BRSKI-PRM section 7.8: the eStatus comes in a 200 OK, failure or not.
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let verified = RawSigned::<PledgeEnrollStatus>::new(body.to_vec())
+            .into_verifyable_boxed(PlainTokenType::JOSE.signature_type().get_sv().unwrap())
+            .verify(None)
+            .unwrap();
+        assert!(!verified.payload().status);
+    }
 }

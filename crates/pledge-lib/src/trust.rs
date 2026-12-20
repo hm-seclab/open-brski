@@ -131,3 +131,50 @@ pub fn certifies_key(cert: &Certificate, pkcs8_private_key: &[u8]) -> Result<boo
     let own = VerifyingKey::from(&p256::ecdsa::SigningKey::from(secret));
     Ok(public_key(cert)? == own)
 }
+
+/// Checks a bag of CA certificates from an EST cacerts response (RFC 7030 section 4.1.3) against
+/// the pinned domain certificate and returns the certificates to install as trust anchors.
+///
+/// Every certificate must be a CA and be linked to the pinned certificate by signatures, through
+/// other certificates of the bag: issued below it (intermediate CAs) or above it (the CA that
+/// issued a pinned registrar or sub-CA certificate). A CA that is not linked, such as a foreign
+/// self-signed root, is rejected, and with it the whole bag.
+pub fn verify_ca_bag(pinned: &Certificate, bag: &[Vec<u8>]) -> Result<Vec<Certificate>> {
+    let certs = bag.iter().map(parse).collect::<Result<Vec<_>>>()?;
+    ensure!(!certs.is_empty(), "Empty CA certificate bag");
+    for cert in &certs {
+        check_validity(cert)?;
+        check_is_ca(cert)?;
+    }
+    let mut linked = vec![pinned.clone()];
+    let mut pending: Vec<Certificate> = certs.iter().filter(|c| *c != pinned).cloned().collect();
+    while !pending.is_empty() {
+        let before = pending.len();
+        pending.retain(|cert| {
+            let is_linked = linked.iter().any(|known| {
+                verify_issued_by(cert, known).is_ok() || verify_issued_by(known, cert).is_ok()
+            });
+            if is_linked {
+                linked.push(cert.clone());
+            }
+            !is_linked
+        });
+        ensure!(
+            pending.len() < before,
+            "CA certificate does not chain to the pinned domain certificate"
+        );
+    }
+    Ok(certs)
+}
+
+/// Like [`verify_chain`], but accepts any of `anchors`.
+pub fn verify_chain_any(anchors: &[Certificate], chain: &[Vec<u8>]) -> Result<Certificate> {
+    let mut last = anyhow!("No trust anchor installed");
+    for anchor in anchors {
+        match verify_chain(anchor, chain) {
+            Ok(ee) => return Ok(ee),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}

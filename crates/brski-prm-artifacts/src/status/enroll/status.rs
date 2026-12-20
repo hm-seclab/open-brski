@@ -20,9 +20,9 @@ impl Default for PledgeEnrollStatus {
         Self {
             version: 1,
             status: true,
-            reason: "Enroll-Response successfully processed".to_string(),
+            reason: "Enroll-Response successfully processed.".to_string(),
             reason_context: ReasonContext {
-                pes_details: "JSON".to_string(),
+                pes_details: "Successfully enrolled".to_string(),
             },
         }
     }

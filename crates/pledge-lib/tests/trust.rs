@@ -7,12 +7,11 @@ use brski_prm_artifacts::{
         artifact::{VoucherArtifact, VoucherArtifactDetails},
         pki::X509,
     },
-    status::enroll::status::PledgeEnrollStatus,
     token_type::{PlainTokenType, VoucherTokenType},
 };
 use pledge_lib::{
     ser::{transform_ser, TransformSerArgs},
-    svr::{transform_svr, TransformSvrArgs},
+    svr::{transform_svr, SvrError, TransformSvrArgs, VoucherFailure},
     trust,
 };
 use rcgen::{CertificateParams, DnType, KeyPair};
@@ -58,7 +57,7 @@ fn voucher_with_nonce(
         .data()
 }
 
-fn svr(raw: Vec<u8>, vendor_ca: &rcgen::Certificate) -> anyhow::Result<VoucherArtifact> {
+fn svr(raw: Vec<u8>, vendor_ca: &rcgen::Certificate) -> Result<VoucherArtifact, SvrError> {
     transform_svr(TransformSvrArgs {
         raw_issued_voucher: raw,
         token_type: VoucherTokenType::COSE,
@@ -85,21 +84,23 @@ fn rejects_voucher_from_foreign_masa() {
     let c = example_certs::generate_certs();
     let evil = example_certs::generate_certs();
     // A complete fake vendor: its own MASA certificate in x5c, pinning the attacker's domain.
-    assert!(svr(
+    let err = svr(
         voucher(&evil.vendor, SERIAL, &evil.registrar_ca.0),
-        &c.vendor_ca.0
+        &c.vendor_ca.0,
     )
-    .is_err());
+    .unwrap_err();
+    assert_eq!(err.failure, VoucherFailure::Masa);
 }
 
 #[test]
 fn rejects_voucher_for_other_pledge() {
     let c = example_certs::generate_certs();
-    assert!(svr(
+    let err = svr(
         voucher(&c.vendor, "other", &c.registrar_ca.0),
-        &c.vendor_ca.0
+        &c.vendor_ca.0,
     )
-    .is_err());
+    .unwrap_err();
+    assert_eq!(err.failure, VoucherFailure::Voucher);
 }
 
 #[test]
@@ -155,7 +156,7 @@ fn jws_svr(
     raw: Vec<u8>,
     vendor_ca: &rcgen::Certificate,
     registrar: &rcgen::Certificate,
-) -> anyhow::Result<VoucherArtifact> {
+) -> Result<VoucherArtifact, SvrError> {
     transform_svr(TransformSvrArgs {
         raw_issued_voucher: raw,
         token_type: VoucherTokenType::JWS,
@@ -179,7 +180,8 @@ fn rejects_jws_voucher_countersigned_by_other_domain() {
     let evil = example_certs::generate_certs();
     // The agent hands the pledge a registrar of another domain, which also countersigns.
     let raw = jws_voucher(&c.vendor, &evil.registrar, &c.registrar_ca.0);
-    assert!(jws_svr(raw, &c.vendor_ca.0, &evil.registrar.0).is_err());
+    let err = jws_svr(raw, &c.vendor_ca.0, &evil.registrar.0).unwrap_err();
+    assert_eq!(err.failure, VoucherFailure::Registrar);
 }
 
 #[test]
@@ -210,17 +212,18 @@ fn ldevid(key: &KeyPair, serial: &str, ca: &(rcgen::Certificate, KeyPair)) -> Ve
         .to_vec()
 }
 
-fn ser(raw: Vec<u8>, pledge_key: &KeyPair, domain: &rcgen::Certificate) -> anyhow::Result<()> {
-    transform_ser(TransformSerArgs {
+/// Whether the pledge accepts the LDevID `raw` from `domain`.
+fn ser(raw: Vec<u8>, pledge_key: &KeyPair, domain: &rcgen::Certificate) -> Result<(), ()> {
+    let result = transform_ser(TransformSerArgs {
         requested_token_type: PlainTokenType::COSE,
         raw_ldevid_cert: raw,
-        enroll_status: PledgeEnrollStatus::default(),
         pledge_idevid_chain: vec![],
         pledge_idevid_key: pledge_key.serialize_der(),
-        domain_trust_anchor: x509(domain),
+        domain_trust_anchors: vec![x509(domain)],
         serial_number: SERIAL.to_string(),
     })
-    .map(|_| ())
+    .unwrap();
+    result.ldevid_cert.map(|_| ()).ok_or(())
 }
 
 #[test]

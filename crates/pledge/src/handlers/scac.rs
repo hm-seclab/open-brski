@@ -6,9 +6,9 @@ use axum::{
         HeaderMap,
     },
 };
-use brski_prm_artifacts::{cacerts::response_payload::CaCerts, token_type::PlainTokenType};
+use brski_prm_artifacts::token_type::PlainTokenType;
 use common::server_error::ServerError;
-use signeable_payload::signeable::raw_signed::RawSigned;
+use pledge_lib::scac::ScacError;
 use tracing::{event, Level};
 
 use crate::server::ServerState;
@@ -49,28 +49,19 @@ pub async fn handle_scac(
     let token_type =
         PlainTokenType::from_content_type(content_type).ok_or(ServerError::UnsupportedMediaType)?;
 
-    let signed_cacerts: RawSigned<CaCerts> = RawSigned::new(bytes.to_vec());
-    event!(Level::INFO, "Decoding WrappedCaCerts");
+    // BRSKI-PRM section 7.7: the registrar's signature and every CA certificate must verify
+    // against the pinned domain certificate before the CA certificates become trust anchors.
+    let ca_certs = pledge_lib::scac::transform_scac(pledge_lib::scac::TransformScacArgs {
+        token_type,
+        raw_cacerts: bytes.to_vec(),
+        pinned_domain_cert: domain_trust_anchor,
+    })
+    .map_err(|e| match e {
+        ScacError::BadRequest(e) => ServerError::BadRequestWithReason(e.to_string()),
+        ScacError::Forbidden(e) => ServerError::Forbidden(e.to_string()),
+    })?;
 
-    let verifier = token_type.signature_type().get_sv::<CaCerts>()?;
-
-    let decoded = signed_cacerts
-        .into_verifyable_boxed(verifier)
-        .verify(Default::default())?;
-
-    let ca_certs = decoded.payload().clone().x5bag;
-
-    let chain =
-        decoded
-            .headers()
-            .x509_certificate_chain()
-            .ok_or(ServerError::BadRequestWithReason(
-                "cacerts carry no x5c certificate chain".to_string(),
-            ))?;
-    let anchor = pledge_lib::trust::parse(&domain_trust_anchor)?;
-    pledge_lib::trust::verify_chain(&anchor, &chain)
-        .map_err(|e| ServerError::Forbidden(e.to_string()))?;
-
+    event!(Level::INFO, "Installing {} CA certificates", ca_certs.len());
     state.write().await.cacerts = Some(ca_certs);
 
     Ok(())

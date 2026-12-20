@@ -6,8 +6,12 @@ use axum::{
         HeaderMap,
     },
 };
-use brski_prm_artifacts::{status::pledge::status::PledgeStatus, token_type::PlainTokenType};
+use brski_prm_artifacts::{
+    status::pledge::status::{BootstrapStatus, PledgeStatus},
+    token_type::PlainTokenType,
+};
 use common::server_error::ServerError;
+use pledge_lib::qps::QpsError;
 use signeable_payload::signeable::signed::Signed;
 use tracing::{event, Level};
 
@@ -39,21 +43,29 @@ pub async fn handle_qps(
         return Err(ServerError::NotAcceptible);
     }
 
-    let pledge_idevid_cert = state.read().await.config.idevid_certificate.clone();
-    let plege_idevid_key = state.read().await.config.idevid_privkey.clone();
-
-    let args = pledge_lib::qps::TransformQpsArgs {
-        token_type,
-        raw_status_query: bytes.to_vec(),
-        pledge_idevid_chain: vec![pledge_idevid_cert.into()],
-        pledge_idevid_key: plege_idevid_key,
+    let args = {
+        let state = state.read().await;
+        // BRSKI-PRM section 7.11.2.1: only enroll-success is signed with the LDevID.
+        let sign_chain = match (&state.ldevid_cert, state.bootstrap) {
+            (Some(ldevid), BootstrapStatus::EnrollSuccess) => vec![ldevid.clone()],
+            _ => vec![state.config.idevid_certificate.clone().into()],
+        };
+        pledge_lib::qps::TransformQpsArgs {
+            token_type,
+            raw_status_query: bytes.to_vec(),
+            serial_number: state.config.config.idev_id.clone(),
+            domain_trust_anchors: state.domain_trust_anchors(),
+            bootstrap_status: state.bootstrap,
+            sign_chain,
+            sign_key: state.config.idevid_privkey.clone(),
+        }
     };
 
-    // Failing to parse the query is the client's fault, not ours.
-    let res = pledge_lib::qps::transform_qps(args)
-        .map_err(|e| ServerError::BadRequestWithReason(e.to_string()))?;
-
-    Ok(res)
+    pledge_lib::qps::transform_qps(args).map_err(|e| match e {
+        QpsError::BadRequest(e) => ServerError::BadRequestWithReason(e.to_string()),
+        QpsError::Forbidden(e) => ServerError::Forbidden(e.to_string()),
+        QpsError::Internal(e) => ServerError::InternalError(e),
+    })
 }
 
 #[cfg(test)]
@@ -64,6 +76,57 @@ mod tests {
     use super::*;
     use crate::util::get_test_app;
     use tower::util::ServiceExt;
+
+    #[tokio::test]
+    async fn factory_default_pledge_reports_its_state() {
+        use brski_prm_artifacts::status::pledge::status::{PledgeStatusQuery, StatusType};
+        use signeable_payload::{
+            header::HeaderSet, signeable::raw_signed::RawSigned, BasicSigningContext, Unsigned,
+        };
+
+        let agent = example_certs::generate_certs().registrar_agent;
+        let query = PledgeStatusQuery {
+            version: 1,
+            serial_number: cli::config::PledgeConfig::default().idev_id,
+            created_on: chrono::Utc::now(),
+            status_type: StatusType::Bootstrap,
+        };
+        let mut header = HeaderSet::new();
+        header.set_algorithm("ES256", true);
+        header.set_x509_certificate_chain(&[agent.0.der().to_vec()], true);
+        let tstatus = Unsigned::new(query, header)
+            .into_signeable_boxed(PlainTokenType::JOSE.signature_type().get_sv().unwrap())
+            .sign(agent.1.serialize_der(), BasicSigningContext::new())
+            .unwrap()
+            .data();
+
+        let response = get_test_app()
+            .await
+            .unwrap()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/.well-known/brski/qps")
+                    .header(CONTENT_TYPE, JOSE)
+                    .header(ACCEPT, JOSE)
+                    .body(Body::from(tstatus))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let verified = RawSigned::<PledgeStatus>::new(body.to_vec())
+            .into_verifyable_boxed(PlainTokenType::JOSE.signature_type().get_sv().unwrap())
+            .verify(None)
+            .unwrap();
+        assert_eq!(
+            verified.payload(),
+            &PledgeStatus::bootstrap(BootstrapStatus::FactoryDefault)
+        );
+    }
 
     #[tokio::test]
     async fn test_illegal_content_type() {
