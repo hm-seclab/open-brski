@@ -36,7 +36,8 @@ fn verify(sig: SignatureType, data: Vec<u8>, pub_key: Option<Vec<u8>>) -> bool {
 
 fn check(sig: SignatureType) {
     let data = sign_as_attacker(sig.clone());
-    let trusted = example_certs::generate_certs().pledge.1.public_key_der();
+    let trusted =
+        rcgen::PublicKeyData::subject_public_key_info(&example_certs::generate_certs().pledge.1);
 
     // Without a trusted key the x5c key is used and the signature "verifies": callers must then
     // validate the returned chain themselves.

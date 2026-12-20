@@ -91,7 +91,14 @@ fn ldevid(key: &KeyPair, serial: &str, ca: &(rcgen::Certificate, KeyPair)) -> Ve
     params
         .distinguished_name
         .push(DnType::from_oid(&[2, 5, 4, 5]), serial);
-    params.signed_by(key, &ca.0, &ca.1).unwrap().der().to_vec()
+    params
+        .signed_by(
+            key,
+            &rcgen::Issuer::from_ca_cert_der(ca.0.der(), &ca.1).unwrap(),
+        )
+        .unwrap()
+        .der()
+        .to_vec()
 }
 
 fn ser(raw: Vec<u8>, pledge_key: &KeyPair, domain: &rcgen::Certificate) -> anyhow::Result<()> {

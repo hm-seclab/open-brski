@@ -25,9 +25,9 @@ chrono = { version = "0.4.37", features = ["serde", "now"] }
 serde_json = {version = "1.0.115"}
 strum.workspace = true
 thiserror.workspace = true
-josekit = { version = "0.8.6", optional = true}
+josekit = { workspace = true, optional = true }
 ciborium = { version = "0.2.2", optional = true }
-coset = { version = "0.3.7", optional = true }
+coset = { workspace = true, optional = true }
 tracing.workspace = true
 anyhow.workspace = true
 ring = {workspace = true, optional = true}
@@ -39,3 +39,4 @@ x509-cert.workspace = true
 
 [dev-dependencies]
 example-certs = { path = "../example-certs" }
+rcgen.workspace = true
