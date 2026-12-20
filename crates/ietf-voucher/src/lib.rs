@@ -1,5 +1,6 @@
 pub mod artifact;
 pub mod assertion;
+pub mod binary;
 ///
 /// # Voucher
 ///

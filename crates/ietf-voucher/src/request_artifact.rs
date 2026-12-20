@@ -1,11 +1,10 @@
 use core::fmt;
 
 use chrono::{DateTime, Utc};
-#[cfg(feature = "json")]
-use serde_with::{base64::Base64, serde_as};
+use serde_with::serde_as;
 use signeable_payload::signeable::raw_signed::RawSigned;
 
-use crate::{agent_signed_data::AgentSignedData, assertion::Assertion};
+use crate::{agent_signed_data::AgentSignedData, assertion::Assertion, binary::Binary};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
@@ -16,8 +15,7 @@ pub struct VoucherRequestArtifact {
 
 /// An unparsed Voucher Request artifact as per RFC 8366. It is a superset of the voucher itself.
 /// It provides content to the MASA for consideration during a voucher request.
-#[cfg_eval::cfg_eval]
-#[cfg_attr(feature = "json", serde_as)]
+#[serde_as]
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
 pub struct VoucherRequestArtifactDetails {
@@ -51,6 +49,7 @@ pub struct VoucherRequestArtifactDetails {
     /// If no match occurs, then the pledge MUST NOT process this voucher.
     /// When issuing a voucher, the MASA MUST ensure that this field is populated for serial-numbers that are not otherwise unique within the scope of the MASA.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde_as(as = "Option<Binary>")]
     pub idevid_issuer: Option<Vec<u8>>,
 
     /// A pinned domain certificate is not valid in a voucher equest, and any occurence must be ignored. To facilitate this, this field is non-public. It will also *not* be deserialized
@@ -69,7 +68,7 @@ pub struct VoucherRequestArtifactDetails {
     /// When present, the pledge MUST compare the provided nonce value with another value that the pledge randomly generated and sent to a bootstrap server in an earlier bootstrapping message.
     /// If the values do not match, then the pledge MUST NOT process this voucher.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "json", serde_as(as = "Option<Base64>"))]
+    #[serde_as(as = "Option<Binary>")]
     pub nonce: Option<Vec<u8>>,
 
     /// The pinned-domain-pubk may replace the pinned-domain-cert in constrained uses of the voucher.
@@ -78,7 +77,7 @@ pub struct VoucherRequestArtifactDetails {
     /// The ECDSA algorithm MUST be supported. The EdDSA algorithm as specified in draft-ietf-tls-rfc4492bis-17 SHOULD be supported.
     /// Support for the DSA algorithm is not recommended. Support for the RSA algorithm is a MAY.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "json", serde_as(as = "Option<Base64>"))]
+    #[serde_as(as = "Option<Binary>")]
     pub pinned_domain_pubk: Option<crate::util::pki::Pkey>,
 
     /// The pinned-domain-pubk-sha256 is a second alternative to pinned-domain-cert.
@@ -86,7 +85,7 @@ pub struct VoucherRequestArtifactDetails {
     /// The use of a hash of public key info, at 32-bytes for sha256 is a significant savings compared to an RSA public key, but is only a minor savings compared to a 256-bit ECDSA public-key.
     /// Algorithm agility is provided by extensions to this specification which can define a new leaf for another hash type.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "json", serde_as(as = "Option<Base64>"))]
+    #[serde_as(as = "Option<Binary>")]
     pub pinned_domain_pubk_sha256: Option<[u8; 32]>,
 
     /// The last renewal date is not valid in a voucher request, and any occurence must be ignored. To facilitate this, this field is non-public.
@@ -106,7 +105,10 @@ pub struct VoucherRequestArtifactDetails {
     // The additional-configuration attribute contains a URL to which the Pledge can retrieve additional configuration information.
     // The contents of this URL are vendor specific.
     // This is intended to do things like configure a VoIP phone to point to the correct hosted PBX, for example.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "additional-configuration-url",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub additional_configuration: Option<String>,
 
     /// If it is necessary to change a voucher, or re-sign and forward a voucher that was previously provided along a protocol path, then the previously signed voucher SHOULD be included in this field.
@@ -118,13 +120,14 @@ pub struct VoucherRequestArtifactDetails {
     /// For example this information could be useful to a MASA to determine that both pledge and registrar agree on proximity assertions.
     /// The MASA SHOULD remove all prior-signed-voucher-request information when signing a voucher for imprinting so as to minimize the final voucher size."
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde_as(as = "Option<Binary>")]
     pub prior_signed_voucher_request: Option<Vec<u8>>,
 
     /// An X.509 v3 certificate structure as specified by RFC 5280, Section 4 encoded using the ASN.1 distinguished encoding rules (DER), as specified in [ITU.X690.1994].
     /// The first certificate in the Registrar TLS server certificate_list sequence (the end-entity TLS certificate, see [RFC8446]) presented by the Registrar to the Pledge.
     /// This MUST be populated in a Pledge's voucher request when a proximity assertion is requested.";
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "json", serde_as(as = "Option<Base64>"))]
+    #[serde_as(as = "Option<Binary>")]
     pub proximity_registrar_cert: Option<crate::util::pki::X509>,
 
     /// The proximity-registrar-pubk replaces the proximity-registrar-cert in constrained uses of the voucher-request.
@@ -132,7 +135,7 @@ pub struct VoucherRequestArtifactDetails {
     /// The ECDSA algorithm MUST be supported. The EdDSA algorithm as specified in draft-ietf-tls-rfc4492bis-17 SHOULD be supported.
     /// Support for the DSA algorithm is not recommended. Support for the RSA algorithm is a MAY, but due to size is discouraged.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "json", serde_as(as = "Option<Base64>"))]
+    #[serde_as(as = "Option<Binary>")]
     pub proximity_registrar_pubk: Option<crate::util::pki::Pkey>,
 
     /// The proximity-registrar-pubk-sha256 is an alternative to both proximity-registrar-pubk and pinned-domain-cert.
@@ -140,20 +143,20 @@ pub struct VoucherRequestArtifactDetails {
     /// The use of a hash of public key info, at 32-bytes for sha256 is a significant savings compared to an RSA public key, but is only a minor savings compared to a 256-bit ECDSA public-key.
     /// Algorithm agility is provided by extensions to this specification which may define a new leaf for another hash type.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "json", serde_as(as = "Option<Base64>"))]
+    #[serde_as(as = "Option<Binary>")]
     pub proximity_registrar_pubk_sha256: Option<[u8; 32]>,
 
     /// The agent-signed-data field contains a JOSE [RFC7515] object provided by the Registrar-Agent to the Pledge.
     /// This artifact is signed by the Registrar-Agent and contains a copy of the pledge's serial-number.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "json", serde_as(as = "Option<Base64>"))]
+    #[serde_as(as = "Option<Binary>")]
     pub agent_signed_data: Option<RawSigned<AgentSignedData>>,
 
     /// An X.509 v3 certificate structure, as specified by RFC 5280, Section 4, encoded using the ASN.1 distinguished encoding rules (DER), as specified in ITU X.690.
     /// The first certificate in the registrar TLS server certificate_list sequence (the end-entity TLS certificate; see RFC 8446) presented by the registrar to the registrar-agent and provided to the pledge.
     /// This MUST be populated in a pledge's voucher-request when an agent-proximity assertion is requested.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "json", serde_as(as = "Option<Base64>"))]
+    #[serde_as(as = "Option<Binary>")]
     pub agent_provided_proximity_registrar_cert: Option<crate::util::pki::X509>,
 
     /// An X.509 v3 certificate structure, as specified by RFC 5280, Section 4, encoded using the ASN.1 distinguished encoding rules (DER), as specified in ITU X.690.
@@ -161,7 +164,7 @@ pub struct VoucherRequestArtifactDetails {
     /// It is an optional component for the pledge-voucher request.
     /// This MUST be populated in a registrar's voucher-request when an agent-proximity assertion is requested.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "json", serde_as(as = "Option<Vec<Base64>>"))]
+    #[serde_as(as = "Option<Vec<Binary>>")]
     pub agent_sign_cert: Option<Vec<crate::util::pki::X509>>,
 }
 
@@ -271,5 +274,62 @@ mod tests {
             .deref()
             .subject_alt_names()
             .is_some());
+    }
+
+    /// RFC 7951: every binary leaf is a base64 string in JSON and a byte string in CBOR;
+    /// absent leaves are left out.
+    #[test]
+    fn voucher_request_binary_leaves() {
+        use base64::Engine;
+        use serde_json::json;
+        use signeable_payload::signeable::raw_signed::RawSigned;
+
+        let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+
+        let mut details = VoucherRequestArtifactDetails {
+            serial_number: "0123456789".to_string(),
+            idevid_issuer: Some(b"issuer".to_vec()),
+            prior_signed_voucher_request: Some(b"pvr".to_vec()),
+            nonce: Some(b"nonce".to_vec()),
+            ..Default::default()
+        };
+        details.agent_signed_data = Some(RawSigned::new(b"asd".to_vec()));
+        let request = VoucherRequestArtifact { details };
+
+        let expected = json!({
+            "ietf-voucher-request:voucher": {
+                "serial-number": "0123456789",
+                "idevid-issuer": b64(b"issuer"),
+                "nonce": b64(b"nonce"),
+                "prior-signed-voucher-request": b64(b"pvr"),
+                "agent-signed-data": b64(b"asd")
+            }
+        });
+        assert_eq!(serde_json::to_value(&request).unwrap(), expected);
+        assert_eq!(
+            serde_json::from_value::<VoucherRequestArtifact>(expected).unwrap(),
+            request
+        );
+
+        let mut buf = vec![];
+        ciborium::into_writer(&request, &mut buf).unwrap();
+        let cbor: ciborium::Value = ciborium::from_reader(&buf[..]).unwrap();
+        let inner = cbor.as_map().unwrap()[0].1.as_map().unwrap().clone();
+        for (key, bytes) in [
+            ("idevid-issuer", &b"issuer"[..]),
+            ("nonce", b"nonce"),
+            ("prior-signed-voucher-request", b"pvr"),
+            ("agent-signed-data", b"asd"),
+        ] {
+            let value = inner
+                .iter()
+                .find(|(k, _)| k.as_text() == Some(key))
+                .unwrap();
+            assert_eq!(value.1, ciborium::Value::Bytes(bytes.to_vec()), "{key}");
+        }
+        assert_eq!(
+            ciborium::from_reader::<VoucherRequestArtifact, _>(&buf[..]).unwrap(),
+            request
+        );
     }
 }

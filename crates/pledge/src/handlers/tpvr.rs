@@ -80,7 +80,7 @@ pub async fn handle_tpvr(
 
     info!("Building tPVR response");
 
-    let registrar_cert = payload.agent_signed_proximity_cert.clone();
+    let registrar_cert = payload.agent_provided_proximity_registrar_cert.clone();
     let args: TransformTpvrArgs = TransformTpvrArgs {
         trigger: payload,
         serial_number: cloned_state.config.config.idev_id.clone(),

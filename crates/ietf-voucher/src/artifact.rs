@@ -1,8 +1,7 @@
 use chrono::{DateTime, Utc};
-#[cfg(feature = "json")]
-use serde_with::{base64::Base64, serde_as};
+use serde_with::serde_as;
 
-use crate::{assertion::Assertion, error::VoucherError, target::ValidityCtx};
+use crate::{assertion::Assertion, binary::Binary, error::VoucherError, target::ValidityCtx};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Default, Debug)]
@@ -21,13 +20,13 @@ impl VoucherArtifact {
 
 /// An unparsed voucher artifact which can be converted into a Voucher using the From trait
 /// Read more in RFC 8366
-#[cfg_eval::cfg_eval]
-#[cfg_attr(feature = "json", serde_as)]
+#[serde_as]
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "kebab-case")]
 pub struct VoucherArtifactDetails {
     /// A value indicating the date this voucher was created.
     /// This node is primarily for human consumption and auditing.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub created_on: Option<DateTime<Utc>>,
 
     /// A value indicating when this voucher expires.
@@ -35,9 +34,11 @@ pub struct VoucherArtifactDetails {
     /// If this field exists, then the pledges MUST ensure that the expires-on time has not yet passed.
     /// A pledge without an accurate clock cannot meet this requirement.
     /// The expires-on value MUST NOT exceed the expiration date of any of the listed ’pinned-domain-cert’ certificates.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_on: Option<DateTime<Utc>>,
 
     /// Indicates that the ownership has been positively verified by the MASA (e.g., through sales channel integration)."
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub assertion: Option<Assertion>,
 
     /// The serial-number of the hardware.
@@ -51,13 +52,16 @@ pub struct VoucherArtifactDetails {
     /// When processing a voucher, a pledge MUST ensure that its IDevID Authority Key Identifier matches this value.
     /// If no match occurs, then the pledge MUST NOT process this voucher.
     /// When issuing a voucher, the MASA MUST ensure that this field is populated for serial-numbers that are not otherwise unique within the scope of the MASA.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde_as(as = "Option<Binary>")]
     pub idevid_issuer: Option<Vec<u8>>,
 
     /// An X.509 v3 certificate structure, as specified by RFC 5280, using Distinguished Encoding Rules (DER) encoding, as defined in ITU-T X.690.
     /// This certificate is used by a pledge to trust a Public Key Infrastructure in order to verify a domain certificate supplied to the pledge separately by the bootstrapping protocol.
     /// The domain certificate MUST have this certificate somewhere in its chain of certificates.
     /// This certificate MAY be an end-entity certificate, including a self-signed entity.    
-    #[cfg_attr(feature = "json", serde_as(as = "Option<Base64>"))]
+    #[serde_as(as = "Option<Binary>")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub pinned_domain_cert: Option<crate::util::pki::X509>,
 
     /// A processing instruction to the pledge that it MUST (true) or MUST NOT (false) verify the revocation status for the pinned domain certificate.
@@ -70,7 +74,8 @@ pub struct VoucherArtifactDetails {
     /// When present, the pledge MUST compare the provided nonce value with another value that the pledge randomly generated and sent to a bootstrap server in an earlier bootstrapping message.
     /// If the values do not match, then the pledge MUST NOT process this voucher.
 
-    #[cfg_attr(feature = "json", serde_as(as = "Option<Base64>"))]
+    #[serde_as(as = "Option<Binary>")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub nonce: Option<Vec<u8>>,
 
     /// The pinned-domain-pubk may replace the pinned-domain-cert in constrained uses of the voucher.
@@ -78,31 +83,37 @@ pub struct VoucherArtifactDetails {
     /// This field is encoded as a Subject Public Key Info block as specified in RFC7250, in section 3.
     /// The ECDSA algorithm MUST be supported. The EdDSA algorithm as specified in draft-ietf-tls-rfc4492bis-17 SHOULD be supported.
     /// Support for the DSA algorithm is not recommended. Support for the RSA algorithm is a MAY.
-    #[cfg_attr(feature = "json", serde_as(as = "Option<Base64>"))]
+    #[serde_as(as = "Option<Binary>")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub pinned_domain_pubk: Option<crate::util::pki::Pkey>,
 
     /// The pinned-domain-pubk-sha256 is a second alternative to pinned-domain-cert.
     /// In many cases the public key of the domain has already been transmitted during the key agreement process, and it is wastefu to transmit the public key another two times.
     /// The use of a hash of public key info, at 32-bytes for sha256 is a significant savings compared to an RSA public key, but is only a minor savings compared to a 256-bit ECDSA public-key.
     /// Algorithm agility is provided by extensions to this specification which can define a new leaf for another hash type.
-    #[cfg_attr(feature = "json", serde_as(as = "Option<Base64>"))]
+    #[serde_as(as = "Option<Binary>")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub pinned_domain_pubk_sha256: Option<Vec<u8>>,
 
     /// The date that the MASA projects to be the last date it will renew a voucher on.
     /// This field is merely informative; it is not processed by pledges.
     /// Circumstances may occur after a voucher is generated that may alter a voucher’s validity period.
     /// For instance, a vendor may associate validity periods with support contracts, which may be terminated or extended over time.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_renewal_date: Option<DateTime<Utc>>,
 
     // TODO convert to ietf:uri
     // The est-domain is a URL to which the Pledge should continue doing enrollment rather than with the Cloud Registrar.
     // The pinned-domain-cert contains a trust-anchor which is to be used to authenticate the server found at this URI
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub est_domain: Option<String>,
 
     // TODO convert to ietf:uri
     // The additional-configuration attribute contains a URL to which the Pledge can retrieve additional configuration information.
     // The contents of this URL are vendor specific.
     // This is intended to do things like configure a VoIP phone to point to the correct hosted PBX, for example.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "additional-configuration-url")]
     pub additional_configuration: Option<String>,
 }
 
@@ -352,5 +363,64 @@ mod tests {
         let serialized = serde_json::to_string(&voucher).unwrap();
         assert!(!serialized.is_empty());
         assert!(serialized.contains("JADA123456789"));
+    }
+
+    fn cbor_get(value: &ciborium::Value, key: &str) -> ciborium::Value {
+        value.as_map().unwrap()[0]
+            .1
+            .as_map()
+            .unwrap()
+            .iter()
+            .find(|(k, _)| k.as_text() == Some(key))
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| panic!("missing {key}"))
+    }
+
+    /// RFC 7951: binary leaves are base64 strings, absent leaves are left out (never null),
+    /// and the URL leaf is named additional-configuration-url (rfc8366bis).
+    #[test]
+    fn voucher_json_shape() {
+        use example_certs::{generate_certs, OpensslTestCerts};
+        use serde_json::json;
+
+        let certs: OpensslTestCerts = generate_certs().into();
+        let der = certs.registrar_ca.0.to_der().unwrap();
+        let b64 = |b: &[u8]| openssl::base64::encode_block(b);
+
+        let input = json!({
+            "ietf-voucher:voucher": {
+                "created-on": "2017-01-01T00:00:00Z",
+                "serial-number": "JADA123456789",
+                "idevid-issuer": b64(b"issuer"),
+                "pinned-domain-cert": b64(&der),
+                "domain-cert-revocation-checks": false,
+                "nonce": b64(b"nonce"),
+                "additional-configuration-url": "https://example.com/config"
+            }
+        });
+        let voucher: VoucherArtifact = serde_json::from_value(input.clone()).unwrap();
+        assert_eq!(
+            voucher.details.idevid_issuer.as_deref(),
+            Some(&b"issuer"[..])
+        );
+        assert_eq!(serde_json::to_value(&voucher).unwrap(), input);
+
+        let cbor = {
+            let mut buf = vec![];
+            ciborium::into_writer(&voucher, &mut buf).unwrap();
+            ciborium::from_reader::<ciborium::Value, _>(&buf[..]).unwrap()
+        };
+        assert_eq!(
+            cbor_get(&cbor, "idevid-issuer"),
+            ciborium::Value::Bytes(b"issuer".to_vec())
+        );
+        assert_eq!(
+            cbor_get(&cbor, "pinned-domain-cert"),
+            ciborium::Value::Bytes(der)
+        );
+        assert_eq!(
+            cbor_get(&cbor, "nonce"),
+            ciborium::Value::Bytes(b"nonce".to_vec())
+        );
     }
 }

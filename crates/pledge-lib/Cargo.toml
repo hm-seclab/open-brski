@@ -21,10 +21,14 @@ sha2.workspace = true
 tracing.workspace = true
 anyhow.workspace = true
 signeable-payload.workspace = true
+# Reading created-on from the agent-signed data on pledges without a clock.
+serde_json.workspace = true
+base64.workspace = true
+ciborium.workspace = true
+coset.workspace = true
 [dev-dependencies]
 example-certs.workspace = true
 rcgen.workspace = true
-serde_json.workspace = true
 # The voucher tests cover both formats.
 signeable-payload = { workspace = true, features = ["jws", "cose"] }
 

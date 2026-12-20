@@ -19,13 +19,9 @@ impl TryFrom<CaCertsResponse> for Unsigned<CaCerts> {
             signeable_payload::algorithm::Algorithm::ES256.to_string(),
             true,
         );
-        header_set.set_critical(&["created-on"]);
+        // draft-ietf-anima-brski-prm section 7.5.2.2 defines only alg and x5c here; unlike the
+        // PER there is no created-on, so no crit either.
         header_set.set_content_type(value.signature_type.as_content_type(), false);
-        header_set.set_claim(
-            "created-on",
-            Some(chrono::Utc::now().to_string().into()),
-            true,
-        )?;
 
         Ok(Unsigned::new(value.payload, header_set))
     }

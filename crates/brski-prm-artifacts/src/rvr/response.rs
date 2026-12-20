@@ -49,7 +49,8 @@ impl TryFrom<RegistrarVoucherRequestResponse> for Unsigned<VoucherRequest> {
             signeable_payload::algorithm::Algorithm::ES256.to_string(),
             true,
         );
-        header_set.set_token_type(value.signature_type.as_token_type(), false);
+        // draft-ietf-anima-jws-voucher section 3.2: typ belongs in the protected header.
+        header_set.set_token_type(value.signature_type.as_token_type(), true);
         header_set.set_content_type(value.signature_type.as_content_type(), false);
 
         Ok(Unsigned::new(value.payload, header_set))

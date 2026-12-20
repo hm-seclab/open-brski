@@ -39,7 +39,8 @@ impl TryFrom<IssuedVoucher> for Unsigned<VoucherArtifact> {
         let mut header_set = signeable_payload::header::HeaderSet::new();
         header_set.set_x509_certificate_chain(&value.masa_sign_certs, true);
         header_set.set_algorithm(Algorithm::ES256.to_string(), true);
-        header_set.set_token_type(value.signature_type.as_token_type(), false);
+        // draft-ietf-anima-jws-voucher section 3.2: typ belongs in the protected header.
+        header_set.set_token_type(value.signature_type.as_token_type(), true);
         header_set.set_content_type(value.signature_type.as_content_type(), false);
 
         Ok(Unsigned::new(value.payload, header_set))
