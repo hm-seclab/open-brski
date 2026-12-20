@@ -227,11 +227,8 @@ CA and with the serial number from the verified IDevID.
   fetches it right after the voucher instead of after the voucher status telemetry.
 - The registrar keeps the list of accepted pledges in memory. After a restart, a pledge has to
   request a voucher again before it can enroll or report status.
-- The pledge status query (`qps`) is verified only with the key from its own x5c, and the answer
-  is always the factory-default status. It does not follow the BRSKI-PRM status model yet.
-- Not yet interoperable with other BRSKI-PRM implementations: several binary fields are encoded
-  as integer arrays instead of base64, and the enroll response is a bare certificate instead of a
-  PKCS#7 certs-only message.
+- Interoperability has not been tested against an independent BRSKI-PRM implementation yet;
+  the artifacts follow draft-ietf-anima-brski-prm-23.
 
 ### Repository layout
 
