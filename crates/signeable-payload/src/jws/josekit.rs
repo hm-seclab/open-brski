@@ -80,7 +80,14 @@ impl JoseSignerVerifyer {
     ) -> Result<Vec<u8>, SigneableError> {
         let signer = match_algorithm(ctx.get_algorithm()).signer_from_der(key)?;
 
-        let header_set: josekit::jws::JwsHeaderSet = header.into();
+        // Only the protected header goes into the JWS, as in the examples of jws-voucher
+        // (section 8) and BRSKI-PRM (Appendix A). Unprotected claims, such as the media type the
+        // artifacts set as cty, describe the HTTP transport and stay in the HeaderSet.
+        let mut protected = HeaderSet::new();
+        for (key, value) in header.claims_set(true) {
+            protected.set_claim(key, Some(value.clone()), true)?;
+        }
+        let header_set: josekit::jws::JwsHeaderSet = protected.into();
 
         let serialized_jws =
             josekit::jws::serialize_general_json(payload.as_ref(), &[(&header_set, &signer)])?;
