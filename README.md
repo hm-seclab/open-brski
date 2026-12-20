@@ -171,6 +171,9 @@ CA and with the serial number from the verified IDevID.
 - The MASA URI is taken from the configuration, not from the IDevID.
 - Pledge discovery over mDNS is not implemented: the agent bootstraps the pledge at `pledge_url`.
 - The servers depend on OpenSSL; `pledge-lib` does not.
+- The MASA audit-log (RFC 8995 section 5.8) is kept in memory: it starts empty with every MASA
+  start, holds at most 1024 entries per device and never returns a `Location` URL. The registrar
+  fetches it right after the voucher instead of after the voucher status telemetry.
 - The registrar keeps the list of accepted pledges in memory. After a restart, a pledge has to
   request a voucher again before it can enroll or report status.
 - The pledge status query (`qps`) is verified only with the key from its own x5c, and the answer

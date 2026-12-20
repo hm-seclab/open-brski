@@ -126,15 +126,16 @@ which it uses to verify IDevIDs. `open-brski test-certs` writes a vendor CA key 
   certificate, `registrar_ee_certificate`, byte for byte and within its validity.
 - The registrar signs the Registrar Voucher Request (RVR) with its EE key; the x5c carries its EE
   certificate and the domain CA certificate. Nonce, serial number and assertion are copied from
-  the verified PVR, which travels along as `prior-signed-voucher-request`. `agent-sign-cert`
+  the verified PVR, which travels along as `prior-signed-voucher-request`. `idevid-issuer` is the
+  AuthorityKeyIdentifier of the PVR's IDevID (rfc8366bis section 6.1). `agent-sign-cert`
   carries the agent certificate and the domain CA.
 - The MASA checks the RVR, see `check_rvr` in `crates/masa/src/server/handlers/requestvoucher.rs`:
   1. The RVR's signature verifies with the key of its x5c leaf, and that leaf is the certificate
      the pledge signed as `agent-provided-proximity-registrar-cert` in the PVR. So the MASA only
      answers the registrar the pledge was shown.
   2. The prior-signed PVR's x5c chain ends in the vendor CA (`ca_certificate`).
-  3. The serial numbers of RVR, PVR and IDevID subject are equal, and the RVR nonce equals the PVR
-     nonce.
+  3. The serial numbers of RVR, PVR and IDevID subject are equal, the RVR nonce equals the PVR
+     nonce, and the RVR's `idevid-issuer` is that of the IDevID.
   4. The last certificate of the RVR's x5c chain must have issued the registrar certificate; it
      becomes the voucher's `pinned-domain-cert`. If the chain holds only the registrar
      certificate, that certificate is pinned.
@@ -145,8 +146,19 @@ which it uses to verify IDevIDs. `open-brski test-certs` writes a vendor CA key 
      serial number.
 - The voucher's serial number and nonce come from the pledge-signed PVR, not from the RVR. Its
   assertion is `agent-proximity`, set by the MASA after check 6, never copied from a request. The MASA signs it with `masa_key`, x5c carrying the MASA certificate.
+- Every issued voucher is added to the MASA's audit-log for the device (RFC 8995 sections 5.6
+  and 5.8; in memory only). `/.well-known/brski/requestauditlog` takes the same signed RVR,
+  checks it with `check_rvr` and answers the JSON log, or 404 if the device is unknown or the
+  requesting domain never owned it.
+- After the voucher the registrar posts its RVR to `requestauditlog` and forwards the voucher only
+  if the log records it (its own domainID and the PVR's nonce,
+  `crates/registrar/src/audit_log.rs`). Other domains, nonceless entries and truncation are logged
+  as warnings. If the MASA has no audit-log endpoint, the registrar only warns.
 - The registrar does not verify the voucher signature itself; it relies on the TLS connection to
   the MASA. The pledge is the party that verifies the voucher.
+- Error responses of all services carry a short `text/plain; charset=utf-8` message (RFC 8995
+  section 5.6). Only the reasons of the services' own checks go out; internal errors, paths and
+  key material stay in the log (`crates/common/src/server_error.rs`).
 - For JWS vouchers the registrar adds its own signature (BRSKI-PRM section 7.3.6). For COSE no
   countersigned format is specified, so the voucher is passed on as the MASA signed it.
 
@@ -163,7 +175,8 @@ and checked against an anchor it already has (`crates/pledge-lib/src/svr.rs`,
 - **Voucher.** The x5c chain of the signature must end in `vendor_ca_certificate`. The voucher must
   carry a `pinned-domain-cert`, the pledge's serial number and exactly the nonce of the pledge's
   outstanding request; the nonce is discarded once a voucher is accepted, so a voucher is never
-  accepted twice. A voucher without nonce is refused when the pledge sent one, a voucher that
+  accepted twice. A voucher with `idevid-issuer` must name the AuthorityKeyIdentifier of the
+  pledge's own IDevID. A voucher without nonce is refused when the pledge sent one, a voucher that
   demands revocation checks is refused, and a voucher with `expires-on` needs the `clock` feature.
   A JWS voucher must in addition carry a valid signature by the registrar certificate from the
   trigger, and that certificate must chain to the voucher's `pinned-domain-cert`.
@@ -224,11 +237,14 @@ passed to the verifier, which then uses only that key, whatever the x5c header s
     agent, for another pledge, or missing.
   - `crates/masa/src/server/handlers/requestvoucher.rs`: RVR from a registrar the pledge was not
     shown, a foreign CA on top of the shown registrar, a PVR from a foreign IDevID, a missing PVR,
-    swapped serial number or nonce.
+    swapped serial number or nonce, a missing or foreign `idevid-issuer`.
+  - `crates/registrar/src/audit_log.rs`: an audit-log that does not record the voucher for this
+    domain and nonce.
+  - `crates/common/src/server_error.rs`: error bodies are plain text without internal details.
   - `crates/registrar/src/sign_cert.rs`: the LDevID certifies the CSR's key, is signed by the
     domain CA and carries the IDevID's serial number.
   - `crates/pledge-lib/tests/trust.rs`: vouchers from a foreign MASA, for another pledge, for an
-    earlier request or without nonce; JWS vouchers countersigned by another domain or not at all;
+    earlier request, without nonce or naming another `idevid-issuer`; JWS vouchers countersigned by another domain or not at all;
     LDevIDs from another domain, for another key or serial number.
   - `crates/pledge/src/handlers/scac.rs`: CA certificates before a voucher was accepted.
   - `crates/signeable-payload/tests/trusted_key.rs`: a trusted key wins over an attacker's x5c, for
