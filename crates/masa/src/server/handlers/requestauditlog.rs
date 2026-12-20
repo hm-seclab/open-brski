@@ -8,7 +8,7 @@ use brski_prm_artifacts::{
     ietf_voucher::VoucherRequest,
     token_type::{TokenType, VoucherTokenType},
 };
-use common::{pki::domain_id, server_error::ServerError};
+use common::{pki::domain_id, server_error::ServerError, util::signature_error};
 use signeable_payload::signeable::raw_signed::RawSigned;
 use tracing::{event, Level};
 
@@ -38,7 +38,8 @@ pub async fn handle_requestauditlog(
     // The request is checked exactly like a voucher request.
     let verified = RawSigned::<VoucherRequest>::new(bytes.to_vec())
         .into_verifyable_boxed(token_type.signature_type().get_sv::<VoucherRequest>()?)
-        .verify(None)?;
+        .verify(None)
+        .map_err(signature_error)?;
     let rvr_chain =
         verified
             .headers()

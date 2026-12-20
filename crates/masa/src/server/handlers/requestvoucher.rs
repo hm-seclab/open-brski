@@ -140,7 +140,8 @@ pub(crate) fn check_rvr(
         .ok_or_else(|| forbidden("RVR has no prior-signed-voucher-request"))?;
     let verified_pvr = RawSigned::<VoucherRequest>::new(raw_pvr)
         .into_verifyable_boxed(token_type.signature_type().get_sv::<VoucherRequest>()?)
-        .verify(None)?;
+        .verify(None)
+        .map_err(signature_error)?;
     let pvr = verified_pvr.payload().clone();
     let pvr_chain = verified_pvr
         .headers()
@@ -425,6 +426,32 @@ mod tests {
         assert!(check(&s, &r, &s.certs.registrar.0).is_err());
     }
 
+    /// RFC 8995 section 5.6 / BRSKI-PRM 7.3.1: a PVR inside the RVR that is not signed by the
+    /// IDevID in its x5c is a verification failure, 403.
+    #[test]
+    fn bad_pvr_signature_is_403() {
+        let s = setup();
+        let mut details = VoucherRequestArtifactDetails::default();
+        details.serial_number = SERIAL.to_string();
+        details.nonce = Some(b"42".to_vec());
+        let mut header = HeaderSet::new();
+        header.set_algorithm("ES256", true);
+        header.set_x509_certificate_chain(&[s.certs.pledge.0.to_der().unwrap()], true);
+        let pvr = Unsigned::new(VoucherRequest { details }, header)
+            .into_signeable_boxed(COSE.signature_type().get_sv().unwrap())
+            .sign(
+                s.attacker.pledge.1.private_key_to_pkcs8().unwrap(),
+                BasicSigningContext::new(),
+            )
+            .unwrap()
+            .data();
+        let mut details = VoucherRequestArtifactDetails::default();
+        details.serial_number = SERIAL.to_string();
+        details.prior_signed_voucher_request = Some(pvr);
+        let res = check(&s, &VoucherRequest { details }, &s.certs.registrar.0);
+        assert!(matches!(res, Err(ServerError::Forbidden(_))), "{res:?}");
+    }
+
     #[test]
     fn rejects_serial_or_nonce_swap() {
         let s = setup();
@@ -647,7 +674,16 @@ mod tests {
             config: s.config,
             audit_log: Default::default(),
         };
-        let res = handle_requestvoucher(State(state), headers, rvr.into()).await;
+        let res =
+            handle_requestvoucher(State(state.clone()), headers.clone(), rvr.clone().into()).await;
+        assert!(matches!(res, Err(ServerError::Forbidden(_))), "{res:?}");
+        // RFC 8995 section 5.8.1: the audit-log request is checked like the voucher request.
+        let res = super::super::requestauditlog::handle_requestauditlog(
+            State(state),
+            headers,
+            rvr.into(),
+        )
+        .await;
         assert!(matches!(res, Err(ServerError::Forbidden(_))), "{res:?}");
     }
 }
