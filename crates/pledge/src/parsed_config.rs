@@ -1,12 +1,9 @@
-use brski_prm_artifacts::{
-    pledge_info::PledgeInfo,
-    token_type::{DataInterchangeFormat, PlainTokenType, VoucherTokenType},
-};
+use brski_prm_artifacts::pledge_info::PledgeInfo;
 use cli::config::PledgeConfig;
 use common::error::AppError;
 use openssl::{
-    ec::{self, EcKey},
-    pkey::{HasPrivate, PKey, Private},
+    ec::{self},
+    pkey::PKey,
     x509::X509,
 };
 use tracing::info;

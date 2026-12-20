@@ -1,6 +1,6 @@
 use crate::util::parse_relative_path_buf;
 use anyhow::anyhow;
-use clap::{arg, Args};
+use clap::Args;
 use figment::value::magic::RelativePathBuf;
 use serde::{Deserialize, Serialize};
 
@@ -10,7 +10,6 @@ use crate::validate::Validate;
 pub struct MasaConfig {
     pub port: String,
     pub ca_certificate: RelativePathBuf,
-    pub ca_key: RelativePathBuf,
     pub masa_certificate: RelativePathBuf,
     pub masa_key: RelativePathBuf,
     pub registrar_ee_certificate: RelativePathBuf,
@@ -25,10 +24,6 @@ impl Validate for MasaConfig {
             return Err(anyhow!(
                 "masa ca_certificate is empty or not exist".to_owned()
             ));
-        }
-
-        if !self.ca_key.relative().exists() {
-            return Err(anyhow!("masa ca_key is empty or not exist".to_owned()));
         }
 
         if !self.masa_certificate.relative().exists() {
@@ -56,9 +51,6 @@ impl Default for MasaConfig {
             ca_certificate: RelativePathBuf::from(
                 "/etc/open-brski/conf/masa/certificate-authority/vendor-ca.cert",
             ),
-            ca_key: RelativePathBuf::from(
-                "/etc/open-brski/conf/masa/certificate-authority/vendor-ca.key",
-            ),
             masa_certificate: RelativePathBuf::from(
                 "/etc/open-brski/conf/masa/signing-authority/vendor.cert",
             ),
@@ -81,10 +73,6 @@ pub struct NullableMasaConfig {
     #[clap(value_parser = parse_relative_path_buf)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ca_certificate: Option<RelativePathBuf>,
-    #[arg(long)]
-    #[clap(value_parser = parse_relative_path_buf)]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ca_key: Option<RelativePathBuf>,
     #[arg(long)]
     #[clap(value_parser = parse_relative_path_buf)]
     #[serde(skip_serializing_if = "Option::is_none")]

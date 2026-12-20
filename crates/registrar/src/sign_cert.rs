@@ -10,7 +10,7 @@ use openssl::{
             AuthorityKeyIdentifier, BasicConstraints, KeyUsage, SubjectAlternativeName,
             SubjectKeyIdentifier,
         },
-        X509NameBuilder, X509Ref, X509Req, X509ReqBuilder, X509VerifyResult, X509,
+        X509NameBuilder, X509Ref, X509Req, X509,
     },
 };
 

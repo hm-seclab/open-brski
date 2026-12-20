@@ -1,7 +1,4 @@
-use crate::{
-    per::response_payload::PledgeEnrollRequest,
-    token_type::{self, PlainTokenType},
-};
+use crate::{per::response_payload::PledgeEnrollRequest, token_type::PlainTokenType};
 use ietf_voucher::pki::X509;
 use signeable_payload::signeable::unsigned::Unsigned;
 #[derive(Debug, Clone)]

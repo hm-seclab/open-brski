@@ -2,7 +2,7 @@ use axum::{
     http::header::ToStrError,
     response::{IntoResponse, Response},
 };
-use core::error::{self, Error};
+use core::error::Error;
 use signeable_payload::error::SigneableError;
 use thiserror::Error;
 use tracing::{event, info};

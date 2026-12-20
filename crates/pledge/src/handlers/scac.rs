@@ -5,14 +5,13 @@ use axum::{
         header::{ACCEPT, CONTENT_TYPE},
         HeaderMap,
     },
-    Json,
 };
 use brski_prm_artifacts::{cacerts::response_payload::CaCerts, token_type::PlainTokenType};
 use common::server_error::ServerError;
-use signeable_payload::{signeable::raw_signed::RawSigned, DefaultSignerVerifyer};
+use signeable_payload::signeable::raw_signed::RawSigned;
 use tracing::{event, Level};
 
-use crate::{parsed_config::ParsedConfig, server::ServerState};
+use crate::server::ServerState;
 
 // We don't trust client's to supply just any base64 encoded data, so we parse it.
 #[tracing::instrument(target = "Pledge", skip(state, headers, bytes))]
@@ -31,7 +30,7 @@ pub async fn handle_scac(
         .to_str()
         .map_err(|_| ServerError::BadRequest)?;
 
-    let accept = headers
+    let _accept = headers
         .get(ACCEPT)
         .ok_or(ServerError::BadRequest)?
         .to_str()

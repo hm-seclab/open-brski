@@ -3,24 +3,19 @@ use core::time::Duration;
 use crate::parsed_config::ParsedConfig;
 use axum::Router;
 use common::error::AppError;
-use reqwest::Client;
 use tower_http::{classify::ServerErrorsFailureClass, trace::TraceLayer};
-use tracing::{error, error_span, Span};
+use tracing::{error, Span};
 
 use super::handlers::brski_routes;
 
 #[derive(Clone)]
 pub struct ServerState {
     pub config: ParsedConfig,
-    pub client: reqwest::Client,
 }
 
 pub async fn get_app(config: &ParsedConfig) -> anyhow::Result<Router<()>, AppError> {
-    let client = Client::new();
-
     let state = ServerState {
         config: config.clone(),
-        client: client.clone(),
     };
 
     let routes = Router::new()

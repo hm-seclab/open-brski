@@ -1,5 +1,4 @@
 use core::fmt::Debug;
-use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -9,9 +8,7 @@ use super::{
     signed::Signed,
     signer_verifyer::{SignatureAdder, SignerVerifyer},
     signing_context::BasicSigningContext,
-    verified::Verified,
     verifyable::Verifyable,
-    verifying_context::BasicVeryingContext,
 };
 
 #[derive(Debug, Serialize, Deserialize)]

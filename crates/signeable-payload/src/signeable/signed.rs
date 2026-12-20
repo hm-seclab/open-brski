@@ -1,14 +1,10 @@
 use core::fmt::Debug;
-use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-use crate::{error::SigneableError, header::HeaderSet};
+use crate::header::HeaderSet;
 
-use super::{
-    raw_signed::RawSigned, signer_verifyer::SignerVerifyer, verified::Verified,
-    verifyable::Verifyable, verifying_context::BasicVeryingContext,
-};
+use super::{raw_signed::RawSigned, signer_verifyer::SignerVerifyer, verifyable::Verifyable};
 
 pub struct Signed<T> {
     raw: RawSigned<T>,

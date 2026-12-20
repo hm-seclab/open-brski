@@ -3,7 +3,7 @@ use std::env::current_dir;
 use common::error::AppError;
 use tokio::task::JoinHandle;
 use tracing_forest::ForestLayer;
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, Registry};
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<(), AppError> {

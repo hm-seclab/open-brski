@@ -1,6 +1,5 @@
 use std::cell::OnceCell;
 
-use anyhow::bail;
 use josekit::{jws::*, JoseError};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 

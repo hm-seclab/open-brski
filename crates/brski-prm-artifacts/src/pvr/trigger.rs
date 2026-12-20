@@ -1,14 +1,11 @@
 use std::fmt;
 
-use base64::Engine;
 use serde::{Deserialize, Serialize};
 
 use ietf_voucher::agent_signed_data::AgentSignedData;
 
 use ietf_voucher::pki::X509;
-use signeable_payload::signeable::{raw_signed::RawSigned, signed::Signed};
-
-use crate::error::BRSKIPRMError;
+use signeable_payload::signeable::raw_signed::RawSigned;
 
 #[cfg(feature = "json")]
 use serde_with::serde_as;

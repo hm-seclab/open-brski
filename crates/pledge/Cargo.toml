@@ -11,7 +11,6 @@ openssl = ["dep:openssl"]
 tokio.workspace = true
 anyhow.workspace = true
 serde.workspace = true 
-serde_bytes.workspace = true
 common.workspace = true
 brski-prm-artifacts.workspace = true 
 chrono.workspace = true

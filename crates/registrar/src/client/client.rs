@@ -1,7 +1,4 @@
-use brski_prm_artifacts::{
-    ietf_voucher::{artifact::VoucherArtifact, VoucherRequest},
-    issued_voucher::IssuedVoucher,
-};
+use brski_prm_artifacts::ietf_voucher::{artifact::VoucherArtifact, VoucherRequest};
 use common::server_error::ServerError;
 use reqwest::header::CONTENT_TYPE;
 use signeable_payload::signeable::{raw_signed::RawSigned, signed::Signed};

@@ -1,20 +1,11 @@
 use axum::{
     extract::State,
-    http::{
-        header::{ACCEPT, CONTENT_TYPE},
-        HeaderMap,
-    },
-    Json,
-};
-use brski_prm_artifacts::{
-    cacerts::response_payload::CaCerts,
-    token_type::{DataInterchangeFormat, PlainTokenType, CBOR, JSON},
+    http::{header::ACCEPT, HeaderMap},
 };
 use common::server_error::ServerError;
-use signeable_payload::{signeable::raw_signed::RawSigned, DefaultSignerVerifyer};
 use tracing::{event, info, Level};
 
-use crate::{parsed_config::ParsedConfig, server::ServerState};
+use crate::server::ServerState;
 
 // We don't trust client's to supply just any base64 encoded data, so we parse it.
 #[tracing::instrument(target = "Pledge", skip(state, headers))]

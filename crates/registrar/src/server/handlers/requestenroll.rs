@@ -9,14 +9,11 @@ use axum::{
 
 use brski_prm_artifacts::{
     ietf_voucher::pki::X509Req,
-    per::{response::PledgeEnrollRequestResponse, response_payload::PledgeEnrollRequest},
+    per::response_payload::PledgeEnrollRequest,
     rer::response::RegistrarEnrollRequestResponse,
     token_type::{PlainTokenType, PKCS7},
 };
-use signeable_payload::{
-    signeable::{raw_signed::RawSigned, verified::Verified},
-    DefaultSignerVerifyer,
-};
+use signeable_payload::signeable::{raw_signed::RawSigned, verified::Verified};
 
 use common::{
     pki::{subject_serial_number, verify_chain},
@@ -25,7 +22,7 @@ use common::{
 };
 use tracing::{event, Level};
 
-use crate::{client, server::server::ServerState, sign_cert};
+use crate::{server::server::ServerState, sign_cert};
 
 // We don't trust client's to supply just any base64 encoded data, so we parse it.
 #[tracing::instrument(target = "Registrar", skip(state, headers, bytes))]

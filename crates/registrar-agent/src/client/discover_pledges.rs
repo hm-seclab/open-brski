@@ -1,11 +1,6 @@
-use std::default;
+use common::server_error::ServerError;
 
-use common::{error::AppError, server_error::ServerError};
-
-use crate::{
-    parsed_config::ParsedConfig,
-    pledge_communicator::{DiscoveredPledge, PledgeCtx},
-};
+use crate::{parsed_config::ParsedConfig, pledge_communicator::DiscoveredPledge};
 
 /// todo add discovery logic
 ///

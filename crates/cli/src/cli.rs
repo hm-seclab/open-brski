@@ -1,8 +1,8 @@
-use clap::{Args, Parser, Subcommand};
+use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    config::NullableConfig, masa_config::NullableMasaConfig, pledge_config::NullablePledgeConfig,
+    masa_config::NullableMasaConfig, pledge_config::NullablePledgeConfig,
     registrar_agent_config::NullableRegistrarAgentConfig,
     registrar_config::NullableRegistrarConfig,
 };

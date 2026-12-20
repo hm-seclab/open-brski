@@ -1,27 +1,17 @@
 use axum::{
     body::Bytes,
-    debug_handler,
     extract::State,
     http::{
         header::{ACCEPT, CONTENT_TYPE},
         HeaderMap,
     },
 };
-use brski_prm_artifacts::{
-    status::pledge::status::{PledgeStatus, PledgeStatusQuery},
-    token_type::{PlainTokenType, TokenType},
-};
+use brski_prm_artifacts::{status::pledge::status::PledgeStatus, token_type::PlainTokenType};
 use common::server_error::ServerError;
-use signeable_payload::{
-    signeable::{
-        raw_signed::RawSigned, signed::Signed, signing_context::BasicSigningContext,
-        unsigned::Unsigned,
-    },
-    DefaultSignerVerifyer,
-};
+use signeable_payload::signeable::signed::Signed;
 use tracing::{event, Level};
 
-use crate::{parsed_config::ParsedConfig, server::ServerState};
+use crate::server::ServerState;
 
 #[tracing::instrument(target = "Pledge", skip(state, headers, bytes))]
 // We don't trust client's to supply just any base64 encoded data, so we parse it.
@@ -68,11 +58,11 @@ pub async fn handle_qps(
 
 #[cfg(test)]
 mod tests {
-    use axum::{body::Body, http::Request, routing::post, Router};
+    use axum::{body::Body, http::Request};
     use brski_prm_artifacts::token_type::JOSE;
 
     use super::*;
-    use crate::{parsed_config::ParsedConfig, server::get_app, util::get_test_app};
+    use crate::util::get_test_app;
     use tower::util::ServiceExt;
 
     #[tokio::test]

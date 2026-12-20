@@ -1,25 +1,13 @@
 use core::str::FromStr;
 
 use brski_prm_artifacts::ietf_voucher::pki::X509Req;
-use sha2::{Digest, Sha256};
 
-use p256::{
-    ecdsa::{self, DerSignature},
-    pkcs8::DecodePrivateKey,
-    NistP256,
-};
+use p256::{ecdsa::DerSignature, pkcs8::DecodePrivateKey};
 
 use tracing::info;
 use x509_cert::{
-    builder::{profile, AsyncBuilder, Builder, CertificateBuilder, RequestBuilder},
-    ext::pkix::{
-        name::{DirectoryString, GeneralName},
-        SubjectAltName,
-    },
+    builder::{Builder, RequestBuilder},
     name::Name,
-    request,
-    serial_number::SerialNumber,
-    time::Validity,
 };
 
 use x509_cert::{der::Encode, spki::DynAssociatedAlgorithmIdentifier};
@@ -30,7 +18,7 @@ fn ecdsa_signer(privkey: impl AsRef<[u8]>) -> p256::ecdsa::SigningKey {
 
     info!("Loaded Secret key");
 
-    let pem = secret_key.to_sec1_pem(Default::default()).unwrap();
+    let _pem = secret_key.to_sec1_pem(Default::default()).unwrap();
 
     let alg = secret_key.algorithm_identifier().unwrap();
     info!("Algorithm: {:?}", alg);
@@ -45,7 +33,7 @@ pub fn create_csr(privkey: impl AsRef<[u8]>) -> X509Req {
     let subject = Name::from_str(&subj_str).unwrap();
 
     info!("Building CSR");
-    let mut builder = RequestBuilder::new(subject).unwrap();
+    let builder = RequestBuilder::new(subject).unwrap();
 
     info!("Building Signer");
     let signer = ecdsa_signer(privkey);

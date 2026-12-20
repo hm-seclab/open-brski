@@ -2,7 +2,7 @@ use core::fmt;
 
 use chrono::{DateTime, Utc};
 use serde_with::{base64::Base64, serde_as};
-use signeable_payload::signeable::{raw_signed::RawSigned, signed::Signed};
+use signeable_payload::signeable::raw_signed::RawSigned;
 
 use crate::{agent_signed_data::AgentSignedData, assertion::Assertion};
 use serde::{Deserialize, Serialize};

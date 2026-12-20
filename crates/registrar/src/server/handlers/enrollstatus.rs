@@ -1,25 +1,19 @@
 use axum::{
     body::Bytes,
     extract::State,
-    http::{
-        header::{ACCEPT, CONTENT_TYPE},
-        HeaderMap,
-    },
+    http::{header::CONTENT_TYPE, HeaderMap},
 };
-use brski_prm_artifacts::{
-    status::enroll::status::PledgeEnrollStatus,
-    token_type::{PlainTokenType, TokenType},
-};
+use brski_prm_artifacts::{status::enroll::status::PledgeEnrollStatus, token_type::PlainTokenType};
 use common::server_error::ServerError;
-use signeable_payload::{signeable::raw_signed::RawSigned, DefaultSignerVerifyer};
+use signeable_payload::signeable::raw_signed::RawSigned;
 use tracing::{event, Level};
 
-use crate::{client, server::server::ServerState};
+use crate::server::server::ServerState;
 
 // We don't trust client's to supply just any base64 encoded data, so we parse it.
-#[tracing::instrument(target = "Registrar", skip(state, headers, bytes))]
+#[tracing::instrument(target = "Registrar", skip(_state, headers, bytes))]
 pub async fn handle_enrollstatus(
-    State(state): State<ServerState>,
+    State(_state): State<ServerState>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<(), ServerError> {

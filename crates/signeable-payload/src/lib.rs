@@ -3,7 +3,7 @@ pub mod signeable;
 use error::SigneableError;
 use serde::{de::DeserializeOwned, Serialize};
 pub use signeable::*;
-use signer_verifyer::{MultipleSignerVerifyer, SignatureAdder};
+use signer_verifyer::SignatureAdder;
 pub mod algorithm;
 
 #[cfg(feature = "cose")]

@@ -1,14 +1,7 @@
-use crate::{
-    error::BRSKIPRMError,
-    token_type::{self, VoucherTokenType},
-};
+use crate::{error::BRSKIPRMError, token_type::VoucherTokenType};
 
 use ietf_voucher::{artifact::VoucherArtifact, pki::X509};
-use signeable_payload::{
-    algorithm::Algorithm,
-    signeable::{signed::Signed, unsigned::Unsigned},
-};
-use tracing::info;
+use signeable_payload::{algorithm::Algorithm, signeable::unsigned::Unsigned};
 
 #[derive(Debug, Clone)]
 pub struct IssuedVoucher {

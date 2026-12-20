@@ -1,22 +1,18 @@
 use axum::{
     extract::State,
-    http::{
-        header::{ACCEPT, CONTENT_TYPE},
-        HeaderMap,
-    },
+    http::{header::ACCEPT, HeaderMap},
 };
 use brski_prm_artifacts::{
     cacerts::{response::CaCertsResponse, response_payload::CaCerts},
     token_type::PlainTokenType,
 };
 use common::server_error::ServerError;
-use signeable_payload::{
-    signeable::{signed::Signed, signing_context::BasicSigningContext, unsigned::Unsigned},
-    DefaultSignerVerifyer,
+use signeable_payload::signeable::{
+    signed::Signed, signing_context::BasicSigningContext, unsigned::Unsigned,
 };
 use tracing::{event, Level};
 
-use crate::{client, server::server::ServerState};
+use crate::server::server::ServerState;
 
 // We don't trust client's to supply just any base64 encoded data, so we parse it.
 #[tracing::instrument(target = "Registrar", skip(state, headers))]

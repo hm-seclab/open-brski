@@ -1,6 +1,5 @@
 use brski_prm_artifacts::{rer, status::enroll::status::PledgeEnrollStatus};
 use common::server_error::ServerError;
-use tracing::event;
 
 use crate::{pledge_communicator::PledgeCtx, server::server::ServerState};
 use signeable_payload::signeable::raw_signed::RawSigned;

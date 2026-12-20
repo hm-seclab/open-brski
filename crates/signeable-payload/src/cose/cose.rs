@@ -4,18 +4,15 @@
 //     verifying_context,
 // };
 use anyhow::anyhow;
-use core::fmt;
 use coset::{CborSerializable, CoseError};
-use ring::signature::{EcdsaSigningAlgorithm, EcdsaVerificationAlgorithm};
+use ring::signature::EcdsaVerificationAlgorithm;
 // use josekit::{jwk::Jwk, jws::*, JoseError};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use std::{cell::OnceCell, fmt::Debug};
-use strum::EnumIs;
-use tracing::{debug, error, info, span};
+use serde::{de::DeserializeOwned, Serialize};
+use std::fmt::Debug;
 use x509_cert::der::{Decode, Encode};
 
 use crate::{
-    error::{CoseErrorWrapper, SigneableError},
+    error::CoseErrorWrapper,
     header::HeaderSet,
     signeable::{
         signer_verifyer::{SignerVerifyer, VerifyResult},
@@ -79,7 +76,7 @@ impl<T: Serialize + DeserializeOwned> SignerVerifyer<T> for CoseSignerVerifyer {
 
         let sign1_data = sign1
             .to_vec()
-            .map_err(|e| CoseErrorWrapper(CoseError::EncodeFailed))?;
+            .map_err(|_e| CoseErrorWrapper(CoseError::EncodeFailed))?;
 
         Ok(sign1_data)
     }
@@ -161,9 +158,9 @@ impl SignatureAdder for CoseSignerVerifyer {
     fn add_signature(
         &self,
         signed_data: &[u8],
-        header: crate::header::HeaderSet,
-        privkey: &[u8],
-        ctx: crate::BasicSigningContext,
+        _header: crate::header::HeaderSet,
+        _privkey: &[u8],
+        _ctx: crate::BasicSigningContext,
     ) -> Result<Vec<u8>, crate::error::SigneableError> {
         Ok(signed_data.to_vec())
     }
@@ -195,7 +192,7 @@ mod tests {
         let rng = ring::rand::SystemRandom::new();
 
         let certs = example_certs::generate_certs();
-        let (cert, key) = certs.pledge;
+        let (_cert, key) = certs.pledge;
 
         let key = ring::signature::EcdsaKeyPair::from_pkcs8(
             &ring::signature::ECDSA_P256_SHA256_ASN1_SIGNING,

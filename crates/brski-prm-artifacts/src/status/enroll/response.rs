@@ -1,7 +1,4 @@
-use crate::{
-    error::BRSKIPRMError,
-    token_type::{self, PlainTokenType},
-};
+use crate::{error::BRSKIPRMError, token_type::PlainTokenType};
 
 use ietf_voucher::pki::X509;
 use signeable_payload::signeable::unsigned::Unsigned;

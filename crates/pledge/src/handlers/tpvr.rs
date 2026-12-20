@@ -1,23 +1,18 @@
-use anyhow::Ok;
 use axum::{
-    body::{to_bytes, Body, Bytes},
+    body::Bytes,
     extract::State,
     http::{
         header::{ACCEPT, CONTENT_TYPE},
         HeaderMap,
     },
-    Json,
 };
 use brski_prm_artifacts::{
     ietf_voucher::VoucherRequest,
-    token_type::{DataInterchangeFormat, PlainTokenType, VoucherTokenType, JSON},
+    token_type::{DataInterchangeFormat, VoucherTokenType},
 };
 use common::server_error::ServerError;
-use signeable_payload::{
-    signeable::{signed::Signed, signing_context::BasicSigningContext, unsigned::Unsigned},
-    DefaultSignerVerifyer,
-};
-use tracing::{debug, error, event, info};
+use signeable_payload::signeable::signed::Signed;
+use tracing::info;
 
 use crate::server::ServerState;
 use pledge_lib::tpvr::{transform_tpvr, TransformTpvrArgs};
@@ -55,7 +50,6 @@ pub async fn handle_tpvr(
         DataInterchangeFormat::JSON => serde_json::from_slice(&bytes)?,
         DataInterchangeFormat::CBOR => ciborium::from_reader(&bytes[..])
             .map_err(|e| ServerError::InternalError(anyhow::anyhow!(e)))?,
-        _ => return Err(ServerError::UnsupportedMediaType),
     };
 
     let accept = headers
@@ -99,14 +93,4 @@ pub async fn handle_tpvr(
 }
 
 #[cfg(test)]
-mod tests {
-    use axum::{body::Body, http::Request, routing::post, Router};
-    use brski_prm_artifacts::{
-        ietf_voucher::agent_signed_data,
-        token_type::{JOSE, JSON},
-    };
-
-    use super::*;
-    use crate::{parsed_config::ParsedConfig, server::get_app, util::get_test_app};
-    use tower::util::ServiceExt;
-}
+mod tests {}

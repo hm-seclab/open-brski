@@ -1,12 +1,8 @@
-use core::fmt::{Debug, Display};
-use std::sync::Arc;
+use core::fmt::Debug;
 
-use crate::{error::SigneableError, header::HeaderSet};
+use crate::header::HeaderSet;
 
-use super::{
-    signeable::Signeable, signed::Signed, signer_verifyer::SignerVerifyer,
-    signing_context::BasicSigningContext,
-};
+use super::{signeable::Signeable, signer_verifyer::SignerVerifyer};
 
 pub struct Unsigned<T> {
     payload: T,

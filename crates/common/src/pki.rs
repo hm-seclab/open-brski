@@ -54,8 +54,7 @@ pub fn subject_serial_number(cert: &X509Ref) -> Result<String, ServerError> {
     cert.subject_name()
         .entries_by_nid(Nid::SERIALNUMBER)
         .next()
-        .and_then(|e| e.data().as_utf8().ok())
-        .map(|s| s.to_string())
+        .and_then(|e| e.data().to_string().ok())
         .ok_or_else(|| forbidden("Certificate has no subject serialNumber"))
 }
 

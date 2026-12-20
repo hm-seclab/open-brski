@@ -2,7 +2,6 @@ use base64::Engine;
 use brski_prm_artifacts::{
     ietf_voucher::{
         agent_signed_data::{self, AgentSignedData},
-        request_artifact::VoucherRequestArtifact,
         VoucherRequest,
     },
     pvr::trigger::VoucherRequestTrigger,
@@ -12,18 +11,16 @@ use common::server_error::ServerError;
 use signeable_payload::{
     header::HeaderSet,
     signeable::{
-        raw_signed::RawSigned, signeable::Signeable, signed::Signed,
-        signing_context::BasicSigningContext, unsigned::Unsigned,
+        raw_signed::RawSigned, signed::Signed, signing_context::BasicSigningContext,
+        unsigned::Unsigned,
     },
     signing_context::SigningContext,
 };
-use tracing::{event, info, Level};
+use tracing::{event, info};
 
 use crate::{
     parsed_config::ParsedConfig, pledge_communicator::PledgeCtx, server::server::ServerState,
 };
-
-const SERVICE_GLOB: &'static str = "_brski-pledge._tcp.local";
 
 #[tracing::instrument(skip(parsed_config), target = "RegistrarAgent")]
 fn get_agent_signed_data(
@@ -118,7 +115,6 @@ pub async fn trigger_pvr(
             ciborium::into_writer(&pvr, &mut buf).map_err(|e| anyhow::anyhow!(e))?;
             buf
         }
-        _ => return Err(ServerError::UnsupportedMediaType),
     };
 
     let response = state

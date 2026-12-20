@@ -1,25 +1,20 @@
 use axum::{
     body::Bytes,
-    debug_handler,
     extract::State,
     http::{
         header::{ACCEPT, CONTENT_TYPE},
         HeaderMap,
     },
-    Json,
 };
 use brski_prm_artifacts::{
     per::{response_payload::PledgeEnrollRequest, trigger::EnrollTrigger},
-    token_type::{DataInterchangeFormat, PlainTokenType, JSON},
+    token_type::{DataInterchangeFormat, PlainTokenType},
 };
 use common::server_error::ServerError;
 use pledge_lib::tper::TransformPerArgs;
-use tracing::{debug, event, info, Level};
+use tracing::{event, info, Level};
 
-use signeable_payload::{
-    signeable::{signed::Signed, signing_context::BasicSigningContext, unsigned::Unsigned},
-    DefaultSignerVerifyer,
-};
+use signeable_payload::signeable::signed::Signed;
 
 use crate::server::ServerState;
 
@@ -63,7 +58,6 @@ pub async fn handle_tper(
         DataInterchangeFormat::JSON => serde_json::from_slice(&bytes)?,
         DataInterchangeFormat::CBOR => ciborium::from_reader(&bytes[..])
             .map_err(|e| ServerError::InternalError(anyhow::anyhow!(e)))?,
-        _ => return Err(ServerError::UnsupportedMediaType),
     };
 
     // brski servers can currently only accept one value
@@ -100,14 +94,11 @@ pub async fn handle_tper(
 
 #[cfg(test)]
 mod tests {
-    use axum::{body::Body, http::Request, routing::post, Router};
-    use brski_prm_artifacts::{
-        ietf_voucher::agent_signed_data,
-        token_type::{JOSE, JSON},
-    };
+    use axum::{body::Body, http::Request};
+    use brski_prm_artifacts::token_type::{JOSE, JSON};
 
     use super::*;
-    use crate::{parsed_config::ParsedConfig, server::get_app, util::get_test_app};
+    use crate::util::get_test_app;
     use tower::util::ServiceExt;
 
     #[tokio::test]

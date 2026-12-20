@@ -5,7 +5,6 @@ edition.workspace = true
 license = "MIT"
 keywords = ["voucher", "rfc8366", "brski", "brski-prm", "voucher-artifact", "ietf-voucher", "authentication"]
 categories = ["authentication"]
-homepage = ""
 repository = ""
 readme = "README.md"
 
@@ -21,9 +20,7 @@ serde = { version = "1.0.197", features = ["derive"] }
 openssl = {version = "0.10.64", optional = true, features = ["vendored"]}
 
 chrono = { version = "0.4.37", features = ["serde", "now"] }
-readonly = "0.2.12"
 serde_json = { version = "1.0.115", optional = true }
-strum.workspace = true
 thiserror.workspace = true
 serde_with = { version = "3.8.1", features = ["base64"] }
 base64.workspace = true

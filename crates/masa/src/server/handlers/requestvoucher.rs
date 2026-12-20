@@ -182,9 +182,7 @@ mod tests {
         let certs: OpensslTestCerts = example_certs::generate_certs().into();
         let attacker: OpensslTestCerts = example_certs::generate_certs().into();
         let config = ParsedConfig {
-            config: Default::default(),
             ca_certificate: certs.vendor_ca.0.clone(),
-            ca_key: certs.vendor_ca.1.private_key_to_pkcs8().unwrap(),
             masa_certificate: certs.vendor.0.clone(),
             masa_key: certs.vendor.1.private_key_to_pkcs8().unwrap(),
         };

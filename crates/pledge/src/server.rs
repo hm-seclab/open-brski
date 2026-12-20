@@ -2,10 +2,10 @@ use std::{fmt::Debug, sync::Arc};
 
 use crate::parsed_config::ParsedConfig;
 use axum::{response::Response, Router};
-use brski_prm_artifacts::ietf_voucher::{artifact::VoucherArtifact, pki::X509};
+use brski_prm_artifacts::ietf_voucher::pki::X509;
 use common::error::AppError;
 use tower_http::trace::TraceLayer;
-use tracing::{event, info, Level, Span};
+use tracing::{event, Level, Span};
 
 use super::handlers::brski_routes;
 

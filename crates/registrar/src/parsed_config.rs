@@ -1,10 +1,9 @@
 use anyhow::anyhow;
-use brski_prm_artifacts::ietf_voucher::pki::Pkey;
 use cli::config::RegistrarConfig;
 use common::error::AppError;
 use openssl::{
-    ec::{self, EcKey},
-    pkey::{PKey, Private},
+    ec::{self},
+    pkey::PKey,
     x509::X509,
 };
 
@@ -17,12 +16,9 @@ pub(crate) struct ParsedConfig {
     pub(crate) registrar_key: Vec<u8>,
     pub(crate) reg_agt_ee_cert: X509,
     pub(crate) idevid_ca_certificate: X509,
-    pub(crate) masa_url: String,
 }
 
 pub(crate) fn parse_config(config: RegistrarConfig) -> anyhow::Result<ParsedConfig, AppError> {
-    let masa_url = config.masa_url.clone();
-
     let unparsed_reg_agt_ee_cert = std::fs::read(config.reg_agt_ee_cert.relative())?;
     let reg_agt_ee_cert = X509::from_pem(&unparsed_reg_agt_ee_cert)?;
 
@@ -47,7 +43,7 @@ pub(crate) fn parse_config(config: RegistrarConfig) -> anyhow::Result<ParsedConf
     let registrar_key = ec::EcKey::private_key_from_pem(&unparsed_registrar_key)?;
     let registrar_key_pkcs8 = PKey::from_ec_key(registrar_key.clone())?.private_key_to_pkcs8()?;
 
-    /// This registrar certificate must be signed by the CA certificate
+    // This registrar certificate must be signed by the CA certificate
     assert!(registrar_certificate
         .verify(&openssl::pkey::PKey::from_ec_key(ca_key.clone()).unwrap())
         .unwrap());
@@ -68,6 +64,5 @@ pub(crate) fn parse_config(config: RegistrarConfig) -> anyhow::Result<ParsedConf
         registrar_key: registrar_key_pkcs8,
         reg_agt_ee_cert,
         idevid_ca_certificate,
-        masa_url,
     })
 }

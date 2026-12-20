@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license = "MIT"
 categories = ["authentication"]
-homepage = ""
 repository = ""
 readme = "README.md"
 
@@ -21,9 +20,7 @@ axum = ["dep:axum"]
 serde = { version = "1.0.197", features = ["derive"] }
 openssl = {version = "0.10.64", features = ["vendored"], optional = true}
 
-chrono = { version = "0.4.37", features = ["serde", "now"] }
 serde_json = {version = "1.0.115"}
-strum.workspace = true
 thiserror.workspace = true
 josekit = { workspace = true, optional = true }
 ciborium = { version = "0.2.2", optional = true }
@@ -34,7 +31,6 @@ ring = {workspace = true, optional = true}
 base64.workspace = true
 regex = "1.10.5"
 axum = { workspace = true, optional = true}
-dyn-clone = "1.0.17"
 x509-cert.workspace = true
 
 [dev-dependencies]

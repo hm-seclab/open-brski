@@ -1,17 +1,15 @@
 use anyhow::anyhow;
 use brski_prm_artifacts::{
-    per::response_payload::PledgeEnrollRequest,
     pledge_info::PledgeInfo,
     token_type::{DataInterchangeFormat, CBOR, JSON},
 };
 use common::server_error::ServerError;
-use tracing::{event, info};
+use tracing::info;
 
 use crate::{
     pledge_communicator::{DiscoveredPledge, PledgeCtx},
     server::server::ServerState,
 };
-use signeable_payload::signeable::{raw_signed::RawSigned, signed::Signed};
 
 #[tracing::instrument(
     skip(state, pledge),

@@ -11,10 +11,8 @@ use brski_prm_artifacts::{
         artifact::VoucherArtifact, pki::X509, request_artifact::VoucherRequestArtifact,
         VoucherRequest,
     },
-    issued_voucher::IssuedVoucher,
-    pvr::response::PledgeVoucherRequestResponse,
     rvr::response::RegistrarVoucherRequestResponse,
-    token_type::{self, VoucherTokenType},
+    token_type::VoucherTokenType,
 };
 use common::server_error::ServerError;
 use signeable_payload::{
@@ -24,7 +22,6 @@ use signeable_payload::{
         raw_signed::RawSigned, signed::Signed, signing_context::BasicSigningContext,
         unsigned::Unsigned,
     },
-    DefaultSignerVerifyer,
 };
 use tracing::{event, info, Level};
 
@@ -247,7 +244,6 @@ mod tests {
             registrar_key: certs.registrar.1.private_key_to_pkcs8().unwrap(),
             reg_agt_ee_cert: certs.registrar_agent.0.clone(),
             idevid_ca_certificate: certs.vendor_ca.0.clone(),
-            masa_url: String::new(),
         };
         Setup {
             config,

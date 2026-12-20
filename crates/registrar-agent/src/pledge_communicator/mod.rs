@@ -1,10 +1,9 @@
 use brski_prm_artifacts::{
     pledge_info::PledgeInfo,
-    token_type::{DataInterchangeFormat, PlainTokenType, TokenType, VoucherTokenType},
+    token_type::{DataInterchangeFormat, PlainTokenType, VoucherTokenType},
 };
 use common::server_error::ServerError;
 use dyn_clone::DynClone;
-use signeable_payload::SignatureType;
 
 pub mod http_communicator;
 

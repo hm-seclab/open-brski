@@ -22,7 +22,7 @@ pub fn transform_qps(args: TransformQpsArgs) -> anyhow::Result<Signed<PledgeStat
 
     event!(Level::INFO, "Decoding Status Query");
 
-    let decoded = status_query
+    let _decoded = status_query
         .into_verifyable_boxed(verifyer)
         .verify(Default::default())?;
 

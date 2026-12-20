@@ -1,10 +1,6 @@
-use crate::{
-    cacerts::response_payload::CaCerts,
-    token_type::{self, PlainTokenType, JOSE, PKCS7},
-};
+use crate::{cacerts::response_payload::CaCerts, token_type::PlainTokenType};
 use ietf_voucher::pki::X509;
 use signeable_payload::signeable::unsigned::Unsigned;
-use std::borrow::ToOwned;
 
 #[derive(Debug, Clone)]
 pub struct CaCertsResponse {

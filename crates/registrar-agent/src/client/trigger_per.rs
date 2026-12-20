@@ -1,12 +1,11 @@
 use brski_prm_artifacts::{
-    per::response_payload::PledgeEnrollRequest,
-    token_type::{DataInterchangeFormat, PlainTokenType},
+    per::response_payload::PledgeEnrollRequest, token_type::DataInterchangeFormat,
 };
 use common::server_error::ServerError;
 use tracing::{event, info};
 
 use crate::{pledge_communicator::PledgeCtx, server::server::ServerState};
-use signeable_payload::signeable::{raw_signed::RawSigned, signed::Signed};
+use signeable_payload::signeable::raw_signed::RawSigned;
 
 pub fn get_per_trigger() -> brski_prm_artifacts::per::trigger::EnrollTrigger {
     brski_prm_artifacts::per::trigger::EnrollTrigger::default()
@@ -36,7 +35,6 @@ pub async fn trigger_per(
             ciborium::into_writer(&per, &mut buf).map_err(|e| anyhow::anyhow!(e))?;
             buf
         }
-        _ => return Err(ServerError::UnsupportedMediaType),
     };
 
     let response = state

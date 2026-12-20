@@ -14,7 +14,6 @@ anyhow.workspace = true
 
 hyper.workspace = true
 serde.workspace = true
-serde_bytes.workspace = true
 josekit = {workspace = true, optional = true }
 thiserror.workspace = true
 openssl = {workspace = true, optional = true }

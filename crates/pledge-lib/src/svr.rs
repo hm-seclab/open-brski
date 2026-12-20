@@ -18,7 +18,7 @@ pub struct TransformSvrArgs {
     pub serial_number: String,
 }
 
-pub fn transform_svr(args: TransformSvrArgs) -> anyhow::Result<(VoucherArtifact)> {
+pub fn transform_svr(args: TransformSvrArgs) -> anyhow::Result<VoucherArtifact> {
     let issued_voucher: RawSigned<VoucherArtifact> =
         RawSigned::new(args.raw_issued_voucher.to_vec());
 

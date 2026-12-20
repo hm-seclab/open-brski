@@ -2,8 +2,8 @@ use anyhow::anyhow;
 use cli::config::RegistrarAgentConfig;
 use common::error::AppError;
 use openssl::{
-    ec::{self, EcKey},
-    pkey::{PKey, Private},
+    ec::{self},
+    pkey::PKey,
     x509::X509,
 };
 

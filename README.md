@@ -92,7 +92,6 @@ mode = "PRM" # unspecified "other" mode not implemented
 
 [masa]
 ca_certificate = "reference_keys/masa/certificate-authority/vendor-ca.cert"
-ca_key = "reference_keys/masa/certificate-authority/vendor-ca.key"
 masa_certificate = "reference_keys/masa/signing-authority/vendor.cert"
 masa_key = "reference_keys/masa/signing-authority/vendor.key"
 registrar_ee_certificate = "reference_keys/registrar/signing-authority/registrar.cert"

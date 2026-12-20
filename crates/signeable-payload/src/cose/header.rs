@@ -1,13 +1,9 @@
 use ciborium::Value;
-use coset::{
-    iana::{EnumI64, HeaderParameter},
-    RegisteredLabel,
-};
-use serde_json::Map;
+use coset::{iana::EnumI64, RegisteredLabel};
 
 use crate::header::HeaderSet;
 
-use super::alg::{match_algorithm, match_algorithm_from_str, match_cose_algorithm};
+use super::alg::{match_algorithm_from_str, match_cose_algorithm};
 
 impl From<HeaderSet> for (coset::Header, coset::Header) {
     fn from(value: HeaderSet) -> Self {
@@ -46,12 +42,12 @@ fn into_coset_header(header: HeaderSet) -> (coset::Header, coset::Header) {
         if header.claims_set(true).contains_key("x5u") {
             protected = protected.value(
                 coset::iana::HeaderParameter::X5U.to_i64(),
-                ciborium::Value::Text((x5u.to_string())),
+                ciborium::Value::Text(x5u.to_string()),
             );
         } else {
             unprotected = unprotected.value(
                 coset::iana::HeaderParameter::X5U.to_i64(),
-                ciborium::Value::Text((x5u.to_string())),
+                ciborium::Value::Text(x5u.to_string()),
             );
         }
     }

@@ -419,10 +419,6 @@ impl HeaderSet {
         map
     }
 
-    fn len(&self) -> usize {
-        self.protected.len() + self.unprotected.len()
-    }
-
     fn claim(&self, key: &str) -> Option<&Value> {
         if let Some(val) = self.protected.get(key) {
             Some(val)

@@ -1,6 +1,6 @@
 use crate::{util::parse_relative_path_buf, validate::Validate};
 use anyhow::anyhow;
-use clap::{arg, Args};
+use clap::Args;
 use figment::value::magic::RelativePathBuf;
 use serde::{Deserialize, Serialize};
 

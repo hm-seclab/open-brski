@@ -5,26 +5,18 @@ use axum::{
         header::{ACCEPT, CONTENT_TYPE},
         HeaderMap,
     },
-    Json,
 };
 use brski_prm_artifacts::{
     ietf_voucher::{artifact::VoucherArtifact, pki::X509},
-    issued_voucher::IssuedVoucher,
     status::voucher::status::{ReasonContext, VoucherStatus},
     token_type::{PlainTokenType, VoucherTokenType},
 };
 use common::server_error::ServerError;
 use pledge_lib::svr::{TransformSvrArgs, TransformVoucherStatusArgs};
-use signeable_payload::{
-    signeable::{
-        raw_signed::RawSigned, signed::Signed, signing_context::BasicSigningContext,
-        unsigned::Unsigned,
-    },
-    DefaultSignerVerifyer,
-};
+use signeable_payload::signeable::signed::Signed;
 use tracing::{event, Level};
 
-use crate::{parsed_config::ParsedConfig, server::ServerState};
+use crate::server::ServerState;
 // We don't trust client's to supply just any base64 encoded data, so we parse it.
 #[tracing::instrument(target = "Pledge", skip(state, headers, bytes))]
 pub async fn handle_svr(

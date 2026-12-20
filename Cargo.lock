@@ -511,7 +511,6 @@ dependencies = [
  "openssl",
  "reqwest",
  "serde",
- "serde_bytes",
  "serde_json",
  "signeable-payload",
  "thiserror",
@@ -813,15 +812,6 @@ checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "est-server"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "openssl",
 ]
 
 [[package]]
@@ -1375,12 +1365,10 @@ dependencies = [
  "chrono",
  "example-certs",
  "openssl",
- "readonly",
  "serde",
  "serde_json",
  "serde_with",
  "signeable-payload",
- "strum",
  "thiserror",
 ]
 
@@ -1980,7 +1968,6 @@ dependencies = [
  "pledge-lib",
  "rand",
  "serde",
- "serde_bytes",
  "serde_json",
  "signeable-payload",
  "tokio",
@@ -2186,17 +2173,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "readonly"
-version = "0.2.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67a77cd6f1a55ff3cb1969c2618f73107efaa6de1daf796ad60ce8f737ae97c1"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
-
-[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2290,7 +2266,6 @@ dependencies = [
  "common",
  "dyn-clone",
  "openssl",
- "pledge-lib",
  "reqwest",
  "serde_json",
  "signeable-payload",
@@ -2577,16 +2552,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serde_bytes"
-version = "0.11.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5d440709e79d88e51ac01c4b72fc6cb7314017bb7da9eeff678aa94c10e3ea8"
-dependencies = [
- "serde",
- "serde_core",
-]
-
-[[package]]
 name = "serde_core"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2761,10 +2726,8 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
- "chrono",
  "ciborium",
  "coset",
- "dyn-clone",
  "example-certs",
  "josekit",
  "openssl",
@@ -2773,7 +2736,6 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
- "strum",
  "thiserror",
  "tracing",
  "x509-cert",
