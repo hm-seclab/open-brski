@@ -321,7 +321,7 @@ dependencies = [
 
 [[package]]
 name = "brski-prm-artifacts"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -492,7 +492,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -524,7 +524,7 @@ checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 
 [[package]]
 name = "common"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -554,7 +554,7 @@ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
 name = "consts"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "core-foundation"
@@ -851,7 +851,7 @@ dependencies = [
 
 [[package]]
 name = "example-certs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "openssl",
  "rcgen",
@@ -1403,7 +1403,7 @@ dependencies = [
 
 [[package]]
 name = "ietf-voucher"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "cfg_eval",
@@ -1695,7 +1695,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "masa"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1840,7 +1840,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "open-brski"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "brski-prm-artifacts",
@@ -1999,7 +1999,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "pledge"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2024,7 +2024,7 @@ dependencies = [
 
 [[package]]
 name = "pledge-lib"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "brski-prm-artifacts",
@@ -2279,7 +2279,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "registrar"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2301,7 +2301,7 @@ dependencies = [
 
 [[package]]
 name = "registrar-agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2771,7 +2771,7 @@ dependencies = [
 
 [[package]]
 name = "signeable-payload"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
