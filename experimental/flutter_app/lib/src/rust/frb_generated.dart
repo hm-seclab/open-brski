@@ -68,7 +68,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
     stem: 'rust_lib_flutter_app',
-    ioDirectory: '../crates/flutter_bridge/target/release/',
+    ioDirectory: '../flutter_bridge/target/release/',
     webPrefix: 'pkg/',
   );
 }

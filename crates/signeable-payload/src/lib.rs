@@ -1,4 +1,3 @@
-#![feature(trait_alias)]
 pub mod error;
 pub mod signeable;
 use error::SigneableError;

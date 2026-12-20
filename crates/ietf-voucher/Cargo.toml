@@ -27,6 +27,7 @@ strum = { version = "0.26.2", features = ["derive"] }
 thiserror = "1.0.58"
 serde_with = { version = "3.8.1", features = ["base64"] }
 base64 = "0.22.1"
+cfg_eval = "0.1"
 signeable-payload.workspace = true
 
 [dev-dependencies]

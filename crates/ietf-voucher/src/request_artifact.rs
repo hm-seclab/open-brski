@@ -15,8 +15,7 @@ pub struct VoucherRequestArtifact {
 
 /// An unparsed Voucher Request artifact as per RFC 8366. It is a superset of the voucher itself.
 /// It provides content to the MASA for consideration during a voucher request.
-//#[cfg_eval::cfg_eval]
-#[cfg_eval]
+#[cfg_eval::cfg_eval]
 #[cfg_attr(feature = "json", serde_as)]
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]

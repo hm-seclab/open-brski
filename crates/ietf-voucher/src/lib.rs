@@ -1,4 +1,3 @@
-#![feature(cfg_eval)]
 pub mod artifact;
 pub mod assertion;
 ///

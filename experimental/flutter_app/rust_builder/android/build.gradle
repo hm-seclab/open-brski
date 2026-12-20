@@ -51,6 +51,6 @@ android {
 
 apply from: "../cargokit/gradle/plugin.gradle"
 cargokit {
-    manifestDir = "../../../crates/flutter_bridge"
+    manifestDir = "../../../flutter_bridge"
     libname = "rust_lib_flutter_app"
 }

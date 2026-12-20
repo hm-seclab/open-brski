@@ -38,11 +38,11 @@ axum = { version = "=0.7.4", default-features = false, features = ["tokio", "htt
 mio = { version = "1.0.0", features = ["log"] }
 tokio = { version = "1.38.0", features = ["rt", "net", "io-util"] }
 esp32-nimble = {git = "https://github.com/taks/esp32-nimble", branch = "main"}
-ietf-voucher = { path = "../crates/ietf-voucher", default-features = false }
-signeable-payload ={ path = "../crates/signeable-payload", default-features = false, features = ["cose"]}
-brski-prm-artifacts = { path = "../crates/brski-prm-artifacts", default-features = false }
-pledge-lib ={ path = "../crates/pledge-lib", default-features = false, features = ["clock"]}
-consts = { path = "../crates/consts" }
+ietf-voucher = { path = "../../crates/ietf-voucher", default-features = false }
+signeable-payload ={ path = "../../crates/signeable-payload", default-features = false, features = ["cose"]}
+brski-prm-artifacts = { path = "../../crates/brski-prm-artifacts", default-features = false }
+pledge-lib ={ path = "../../crates/pledge-lib", default-features = false, features = ["clock"]}
+consts = { path = "../../crates/consts" }
 chrono = { version = "0.4.38", default-features = false, features = ["std", "now"] }
 rand = "0.8.5"
 serde = "1.0.203"

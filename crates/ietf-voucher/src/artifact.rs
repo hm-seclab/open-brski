@@ -22,7 +22,7 @@ impl VoucherArtifact {
 
 /// An unparsed voucher artifact which can be converted into a Voucher using the From trait
 /// Read more in RFC 8366
-#[cfg_eval]
+#[cfg_eval::cfg_eval]
 #[cfg_attr(feature = "json", serde_as)]
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "kebab-case")]
