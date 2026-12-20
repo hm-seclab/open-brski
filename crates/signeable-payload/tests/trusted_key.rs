@@ -57,5 +57,9 @@ fn jws_ignores_x5c_when_key_is_given() {
 
 #[test]
 fn cose_garbage_is_an_error_not_a_panic() {
-    assert!(!verify(SignatureType::COSE, vec![0x84, 0x40, 0xa0, 0xf6, 0x40], None));
+    assert!(!verify(
+        SignatureType::COSE,
+        vec![0x84, 0x40, 0xa0, 0xf6, 0x40],
+        None
+    ));
 }

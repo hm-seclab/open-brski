@@ -58,7 +58,8 @@ fn check_validity(cert: &Certificate) -> Result<()> {
         .map_err(|_| anyhow!("Clock before 1970"))?;
     let validity = cert.tbs_certificate().validity();
     ensure!(
-        validity.not_before.to_unix_duration() <= now && now <= validity.not_after.to_unix_duration(),
+        validity.not_before.to_unix_duration() <= now
+            && now <= validity.not_after.to_unix_duration(),
         "Certificate is not valid now"
     );
     Ok(())

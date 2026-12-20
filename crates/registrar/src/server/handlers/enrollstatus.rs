@@ -33,7 +33,8 @@ pub async fn handle_enrollstatus(
         .to_str()
         .map_err(|_| ServerError::BadRequest)?;
 
-    let token_type = PlainTokenType::from_content_type(content_type).ok_or(ServerError::UnsupportedMediaType)?;
+    let token_type =
+        PlainTokenType::from_content_type(content_type).ok_or(ServerError::UnsupportedMediaType)?;
 
     let verifier = token_type.signature_type().get_sv::<PledgeEnrollStatus>()?;
 

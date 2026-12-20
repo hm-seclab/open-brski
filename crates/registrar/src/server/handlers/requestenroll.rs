@@ -43,7 +43,8 @@ pub async fn handle_requestenroll(
         .to_str()
         .map_err(|_| ServerError::BadRequest)?;
 
-    let token_type = PlainTokenType::from_content_type(content_type).ok_or(ServerError::UnsupportedMediaType)?;
+    let token_type =
+        PlainTokenType::from_content_type(content_type).ok_or(ServerError::UnsupportedMediaType)?;
 
     let accept = headers
         .get(ACCEPT)
@@ -66,12 +67,13 @@ pub async fn handle_requestenroll(
         signed_per.into_verifyable_boxed(verifyer).verify(None)?;
 
     // The PER must come from a pledge with a trusted IDevID; its serial goes into the LDevID.
-    let per_chain = decoded
-        .headers()
-        .x509_certificate_chain()
-        .ok_or(ServerError::BadRequestWithReason(
-            "PER carries no x5c certificate chain".to_string(),
-        ))?;
+    let per_chain =
+        decoded
+            .headers()
+            .x509_certificate_chain()
+            .ok_or(ServerError::BadRequestWithReason(
+                "PER carries no x5c certificate chain".to_string(),
+            ))?;
     let idevid = verify_chain(&[state.config.idevid_ca_certificate.clone()], &per_chain)?;
     let serial = subject_serial_number(&idevid)?;
 

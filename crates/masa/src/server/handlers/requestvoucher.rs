@@ -51,12 +51,13 @@ pub async fn handle_requestvoucher(
     event!(Level::INFO, "Verifying signed RVR");
     let verified = verifyable_rvr.verify(None)?;
     let rvr = verified.payload().clone();
-    let rvr_chain = verified
-        .headers()
-        .x509_certificate_chain()
-        .ok_or(ServerError::BadRequestWithReason(
-            "RVR carries no x5c certificate chain".to_string(),
-        ))?;
+    let rvr_chain =
+        verified
+            .headers()
+            .x509_certificate_chain()
+            .ok_or(ServerError::BadRequestWithReason(
+                "RVR carries no x5c certificate chain".to_string(),
+            ))?;
 
     event!(Level::DEBUG, "RVR: {:#?}", rvr);
 
@@ -76,7 +77,8 @@ pub async fn handle_requestvoucher(
         details: voucher_details,
     };
 
-    let requested_voucher_token_type = VoucherTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
+    let requested_voucher_token_type =
+        VoucherTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
 
     let issued_voucher = IssuedVoucher::try_new(
         voucher_artifact,
@@ -186,20 +188,28 @@ mod tests {
             masa_certificate: certs.vendor.0.clone(),
             masa_key: certs.vendor.1.private_key_to_pkcs8().unwrap(),
         };
-        Setup { config, certs, attacker }
+        Setup {
+            config,
+            certs,
+            attacker,
+        }
     }
 
     fn signed_pvr(s: &Setup, idevid: &(X509, PKey<Private>)) -> Vec<u8> {
         let mut details = VoucherRequestArtifactDetails::default();
         details.serial_number = SERIAL.to_string();
         details.nonce = Some(b"42".to_vec());
-        details.agent_provided_proximity_registrar_cert = Some(s.certs.registrar_ca.0.clone().into());
+        details.agent_provided_proximity_registrar_cert =
+            Some(s.certs.registrar_ca.0.clone().into());
         let mut header = HeaderSet::new();
         header.set_algorithm("ES256", true);
         header.set_x509_certificate_chain(&vec![idevid.0.to_der().unwrap()], true);
         Unsigned::new(VoucherRequest { details }, header)
             .into_signeable_boxed(COSE.signature_type().get_sv().unwrap())
-            .sign(idevid.1.private_key_to_pkcs8().unwrap(), BasicSigningContext::new())
+            .sign(
+                idevid.1.private_key_to_pkcs8().unwrap(),
+                BasicSigningContext::new(),
+            )
             .unwrap()
             .data()
     }
@@ -212,16 +222,28 @@ mod tests {
         VoucherRequest { details }
     }
 
-    fn check(s: &Setup, rvr: &VoucherRequest, registrar: &X509) -> Result<VoucherRequest, ServerError> {
+    fn check(
+        s: &Setup,
+        rvr: &VoucherRequest,
+        registrar: &X509,
+    ) -> Result<VoucherRequest, ServerError> {
         check_rvr(&s.config, &COSE, rvr, &[registrar.to_der().unwrap()])
     }
 
     #[test]
     fn accepts_genuine_rvr_and_pins_proximity_cert() {
         let s = setup();
-        let pvr = check(&s, &rvr(signed_pvr(&s, &s.certs.pledge)), &s.certs.registrar.0).unwrap();
+        let pvr = check(
+            &s,
+            &rvr(signed_pvr(&s, &s.certs.pledge)),
+            &s.certs.registrar.0,
+        )
+        .unwrap();
         let pinned = pvr.details.agent_provided_proximity_registrar_cert.unwrap();
-        assert_eq!(pinned.to_der().unwrap(), s.certs.registrar_ca.0.to_der().unwrap());
+        assert_eq!(
+            pinned.to_der().unwrap(),
+            s.certs.registrar_ca.0.to_der().unwrap()
+        );
     }
 
     #[test]

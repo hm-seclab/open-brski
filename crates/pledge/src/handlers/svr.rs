@@ -41,7 +41,8 @@ pub async fn handle_svr(
         .to_str()
         .map_err(|_| ServerError::BadRequest)?;
 
-    let token_type = VoucherTokenType::from_content_type(content_type).ok_or(ServerError::UnsupportedMediaType)?;
+    let token_type = VoucherTokenType::from_content_type(content_type)
+        .ok_or(ServerError::UnsupportedMediaType)?;
 
     let accept = headers
         .get(ACCEPT)
@@ -80,7 +81,8 @@ pub async fn handle_svr(
         ..Default::default()
     };
 
-    let requested_token_type = PlainTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
+    let requested_token_type =
+        PlainTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
 
     let converted: X509 = pledge_idevid_cert.into();
 

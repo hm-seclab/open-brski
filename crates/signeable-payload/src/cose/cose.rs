@@ -90,19 +90,22 @@ impl<T: Serialize + DeserializeOwned> SignerVerifyer<T> for CoseSignerVerifyer {
         ctx: Option<crate::signeable::verifying_context::BasicVeryingContext>,
     ) -> Result<crate::signeable::signer_verifyer::VerifyResult<T>, crate::error::SigneableError>
     {
-        let verify_err =
-            |msg: &str| crate::error::SigneableError::VerifyingError(msg.to_string());
+        let verify_err = |msg: &str| crate::error::SigneableError::VerifyingError(msg.to_string());
 
         let aad = b"";
 
         let sign1 = coset::CoseSign1::from_slice(signed_data).map_err(CoseErrorWrapper)?;
 
-        let algorithm: &EcdsaVerificationAlgorithm =
-            match sign1.unprotected.alg.clone().or(sign1.protected.header.alg.clone()) {
-                Some(alg) => match_cose_algorithm_to_ring(alg)
-                    .ok_or_else(|| verify_err("Unsupported algorithm"))?,
-                None => return Err(verify_err("Algorithm not found")),
-            };
+        let algorithm: &EcdsaVerificationAlgorithm = match sign1.unprotected.alg.clone().or(sign1
+            .protected
+            .header
+            .alg
+            .clone())
+        {
+            Some(alg) => match_cose_algorithm_to_ring(alg)
+                .ok_or_else(|| verify_err("Unsupported algorithm"))?,
+            None => return Err(verify_err("Algorithm not found")),
+        };
 
         let s = sign1.clone();
         let header_set: HeaderSet = (s.unprotected, s.protected.header).into();

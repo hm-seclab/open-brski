@@ -62,7 +62,8 @@ pub async fn handle_requestvoucher(
     event!(Level::INFO, "Parsing signed PVR from body");
     let signed_pvr: RawSigned<VoucherRequest> = RawSigned::from(bytes.to_vec());
 
-    let token_type = VoucherTokenType::from_content_type(content_type).ok_or(ServerError::UnsupportedMediaType)?;
+    let token_type = VoucherTokenType::from_content_type(content_type)
+        .ok_or(ServerError::UnsupportedMediaType)?;
     info!("Token Type from content type: {:#?}", token_type);
 
     let verifyer = token_type.signature_type().get_sv::<VoucherRequest>()?;
@@ -70,14 +71,21 @@ pub async fn handle_requestvoucher(
     info!("Verifying signed PVR");
     let decoded = signed_pvr.into_verifyable_boxed(verifyer).verify(None)?;
     let pvr_vra = decoded.payload().clone();
-    let pvr_chain = decoded
-        .headers()
-        .x509_certificate_chain()
-        .ok_or(ServerError::BadRequestWithReason(
-            "PVR carries no x5c certificate chain".to_string(),
-        ))?;
+    let pvr_chain =
+        decoded
+            .headers()
+            .x509_certificate_chain()
+            .ok_or(ServerError::BadRequestWithReason(
+                "PVR carries no x5c certificate chain".to_string(),
+            ))?;
 
-    check_pvr(&state.config, &token_type, &pvr_vra, &pvr_chain, chrono::Utc::now())?;
+    check_pvr(
+        &state.config,
+        &token_type,
+        &pvr_vra,
+        &pvr_chain,
+        chrono::Utc::now(),
+    )?;
 
     event!(Level::INFO, "PVR passed all registrar checks");
 
@@ -96,7 +104,8 @@ pub async fn handle_requestvoucher(
     rvr_vra.details.agent_provided_proximity_registrar_cert =
         pvr_vra.details.agent_provided_proximity_registrar_cert;
 
-    let requested_token_type = VoucherTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
+    let requested_token_type =
+        VoucherTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
 
     let rvr = RegistrarVoucherRequestResponse::new(
         rvr_vra,
@@ -168,7 +177,9 @@ pub(crate) fn check_pvr(
     if proximity_der != config.registrar_certificate.to_der()?
         && proximity_der != config.ca_certificate.to_der()?
     {
-        return Err(forbidden("Proximity registrar certificate is not this registrar"));
+        return Err(forbidden(
+            "Proximity registrar certificate is not this registrar",
+        ));
     }
 
     // 3. The agent-signed-data comes from our registrar-agent and names this pledge.
@@ -177,16 +188,18 @@ pub(crate) fn check_pvr(
         .agent_signed_data
         .clone()
         .ok_or_else(|| forbidden("PVR has no agent-signed-data"))?;
-    let asd_verifier = token_type
-        .signature_type()
-        .get_sv::<AgentSignedData>()?;
+    let asd_verifier = token_type.signature_type().get_sv::<AgentSignedData>()?;
     let ctx = BasicVeryingContext {
         pub_key: Some(public_key_der(&config.reg_agt_ee_cert)?),
     };
     let asd = asd_raw
         .into_verifyable_boxed(asd_verifier)
         .verify(Some(ctx))
-        .map_err(|e| forbidden(&format!("agent-signed-data is not signed by the registrar-agent: {e}")))?;
+        .map_err(|e| {
+            forbidden(&format!(
+                "agent-signed-data is not signed by the registrar-agent: {e}"
+            ))
+        })?;
     let asd = asd.payload();
     if asd.data.serial_number != pvr.details.serial_number {
         return Err(forbidden("agent-signed-data names a different pledge"));
@@ -199,7 +212,9 @@ pub(crate) fn check_pvr(
         || cert.not_before() > created_on
         || cert.not_after() < created_on
     {
-        return Err(forbidden("agent-signed-data created-on is outside the agent certificate validity"));
+        return Err(forbidden(
+            "agent-signed-data created-on is outside the agent certificate validity",
+        ));
     }
 
     Ok(())
@@ -234,7 +249,11 @@ mod tests {
             idevid_ca_certificate: certs.vendor_ca.0.clone(),
             masa_url: String::new(),
         };
-        Setup { config, certs, attacker }
+        Setup {
+            config,
+            certs,
+            attacker,
+        }
     }
 
     fn asd(
@@ -243,25 +262,33 @@ mod tests {
     ) -> signeable_payload::signeable::raw_signed::RawSigned<AgentSignedData> {
         let mut header = HeaderSet::new();
         header.set_algorithm("ES256", true);
-        Unsigned::new(AgentSignedData::new(chrono::Utc::now(), serial.to_string()), header)
-            .into_signeable_boxed(VoucherTokenType::COSE.signature_type().get_sv().unwrap())
-            .sign(
-                key.private_key_to_pkcs8().unwrap(),
-                signeable_payload::signeable::signing_context::BasicSigningContext::new(),
-            )
-            .unwrap()
-            .into_raw()
+        Unsigned::new(
+            AgentSignedData::new(chrono::Utc::now(), serial.to_string()),
+            header,
+        )
+        .into_signeable_boxed(VoucherTokenType::COSE.signature_type().get_sv().unwrap())
+        .sign(
+            key.private_key_to_pkcs8().unwrap(),
+            signeable_payload::signeable::signing_context::BasicSigningContext::new(),
+        )
+        .unwrap()
+        .into_raw()
     }
 
     fn pvr(s: &Setup) -> VoucherRequest {
         let mut details = VoucherRequestArtifactDetails::default();
         details.serial_number = SERIAL.to_string();
-        details.agent_provided_proximity_registrar_cert = Some(s.certs.registrar_ca.0.clone().into());
+        details.agent_provided_proximity_registrar_cert =
+            Some(s.certs.registrar_ca.0.clone().into());
         details.agent_signed_data = Some(asd(&s.certs.registrar_agent.1, SERIAL));
         VoucherRequest { details }
     }
 
-    fn check(s: &Setup, pvr: &VoucherRequest, idevid: &openssl::x509::X509) -> Result<(), ServerError> {
+    fn check(
+        s: &Setup,
+        pvr: &VoucherRequest,
+        idevid: &openssl::x509::X509,
+    ) -> Result<(), ServerError> {
         check_pvr(
             &s.config,
             &VoucherTokenType::COSE,
@@ -297,7 +324,8 @@ mod tests {
     fn rejects_foreign_proximity_cert() {
         let s = setup();
         let mut p = pvr(&s);
-        p.details.agent_provided_proximity_registrar_cert = Some(s.attacker.registrar_ca.0.clone().into());
+        p.details.agent_provided_proximity_registrar_cert =
+            Some(s.attacker.registrar_ca.0.clone().into());
         assert!(check(&s, &p, &s.certs.pledge.0).is_err());
     }
 

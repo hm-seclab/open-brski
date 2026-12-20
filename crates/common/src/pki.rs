@@ -34,7 +34,8 @@ pub fn verify_chain(anchors: &[X509], chain: &[Vec<u8>]) -> Result<X509, ServerE
 
     let mut untrusted = Stack::new()?;
     for cert in intermediates {
-        untrusted.push(X509::from_der(cert).map_err(|_| forbidden("Can not parse certificate"))?)?;
+        untrusted
+            .push(X509::from_der(cert).map_err(|_| forbidden("Can not parse certificate"))?)?;
     }
 
     let mut ctx = X509StoreContext::new()?;
@@ -84,8 +85,10 @@ mod tests {
         b.set_version(2).unwrap();
         b.set_subject_name(&name).unwrap();
         b.set_pubkey(&key).unwrap();
-        b.set_not_before(&Asn1Time::days_from_now(0).unwrap()).unwrap();
-        b.set_not_after(&Asn1Time::days_from_now(1).unwrap()).unwrap();
+        b.set_not_before(&Asn1Time::days_from_now(0).unwrap())
+            .unwrap();
+        b.set_not_after(&Asn1Time::days_from_now(1).unwrap())
+            .unwrap();
         match issuer {
             Some((ca, ca_key)) => {
                 b.set_issuer_name(ca.subject_name()).unwrap();

@@ -45,7 +45,8 @@ pub async fn handle_ser(
         .map_err(|_| ServerError::BadRequest)?;
     // Verification needs to be taking place later
 
-    let requested_token_type = PlainTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
+    let requested_token_type =
+        PlainTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
 
     event!(Level::INFO, "Parsing received LDEVID certificate");
 
@@ -61,14 +62,15 @@ pub async fn handle_ser(
     let idevid_sign_cert = state.read().await.config.idevid_certificate.clone();
     let idevid_sign_key = state.read().await.config.idevid_privkey.clone();
 
-    let domain_trust_anchor = state
-        .read()
-        .await
-        .trust_anchor
-        .clone()
-        .ok_or(ServerError::Forbidden(
-            "No voucher accepted yet, so no domain to enroll in".to_string(),
-        ))?;
+    let domain_trust_anchor =
+        state
+            .read()
+            .await
+            .trust_anchor
+            .clone()
+            .ok_or(ServerError::Forbidden(
+                "No voucher accepted yet, so no domain to enroll in".to_string(),
+            ))?;
     let serial_number = state.read().await.config.config.idev_id.clone();
 
     let args: TransformSerArgs = TransformSerArgs {

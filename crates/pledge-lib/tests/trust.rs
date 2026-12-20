@@ -24,7 +24,11 @@ fn x509(cert: &rcgen::Certificate) -> X509 {
 }
 
 /// A voucher for `serial`, signed by `masa` and pinning `domain`.
-fn voucher(masa: &(rcgen::Certificate, KeyPair), serial: &str, domain: &rcgen::Certificate) -> Vec<u8> {
+fn voucher(
+    masa: &(rcgen::Certificate, KeyPair),
+    serial: &str,
+    domain: &rcgen::Certificate,
+) -> Vec<u8> {
     let mut details = VoucherArtifactDetails::default();
     details.serial_number = serial.to_string();
     details.pinned_domain_cert = Some(x509(domain));
@@ -50,7 +54,11 @@ fn svr(raw: Vec<u8>, vendor_ca: &rcgen::Certificate) -> anyhow::Result<VoucherAr
 #[test]
 fn accepts_voucher_from_own_masa() {
     let c = example_certs::generate_certs();
-    let v = svr(voucher(&c.vendor, SERIAL, &c.registrar_ca.0), &c.vendor_ca.0).unwrap();
+    let v = svr(
+        voucher(&c.vendor, SERIAL, &c.registrar_ca.0),
+        &c.vendor_ca.0,
+    )
+    .unwrap();
     assert_eq!(v.details.serial_number, SERIAL);
 }
 
@@ -59,20 +67,30 @@ fn rejects_voucher_from_foreign_masa() {
     let c = example_certs::generate_certs();
     let evil = example_certs::generate_certs();
     // A complete fake vendor: its own MASA certificate in x5c, pinning the attacker's domain.
-    assert!(svr(voucher(&evil.vendor, SERIAL, &evil.registrar_ca.0), &c.vendor_ca.0).is_err());
+    assert!(svr(
+        voucher(&evil.vendor, SERIAL, &evil.registrar_ca.0),
+        &c.vendor_ca.0
+    )
+    .is_err());
 }
 
 #[test]
 fn rejects_voucher_for_other_pledge() {
     let c = example_certs::generate_certs();
-    assert!(svr(voucher(&c.vendor, "other", &c.registrar_ca.0), &c.vendor_ca.0).is_err());
+    assert!(svr(
+        voucher(&c.vendor, "other", &c.registrar_ca.0),
+        &c.vendor_ca.0
+    )
+    .is_err());
 }
 
 /// An LDevID for `key` with `serial`, issued by `ca`.
 fn ldevid(key: &KeyPair, serial: &str, ca: &(rcgen::Certificate, KeyPair)) -> Vec<u8> {
     let mut params = CertificateParams::new(vec![]).unwrap();
     params.distinguished_name.push(DnType::CommonName, "pledge");
-    params.distinguished_name.push(DnType::from_oid(&[2, 5, 4, 5]), serial);
+    params
+        .distinguished_name
+        .push(DnType::from_oid(&[2, 5, 4, 5]), serial);
     params.signed_by(key, &ca.0, &ca.1).unwrap().der().to_vec()
 }
 
@@ -92,7 +110,12 @@ fn ser(raw: Vec<u8>, pledge_key: &KeyPair, domain: &rcgen::Certificate) -> anyho
 #[test]
 fn accepts_ldevid_from_pinned_domain() {
     let c = example_certs::generate_certs();
-    ser(ldevid(&c.pledge.1, SERIAL, &c.registrar_ca), &c.pledge.1, &c.registrar_ca.0).unwrap();
+    ser(
+        ldevid(&c.pledge.1, SERIAL, &c.registrar_ca),
+        &c.pledge.1,
+        &c.registrar_ca.0,
+    )
+    .unwrap();
 }
 
 #[test]

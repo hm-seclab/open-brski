@@ -95,7 +95,8 @@ mod tests {
 
         let mut name = X509NameBuilder::new().unwrap();
         name.append_entry_by_nid(Nid::COMMONNAME, "pledge").unwrap();
-        name.append_entry_by_nid(Nid::SERIALNUMBER, "spoofed").unwrap();
+        name.append_entry_by_nid(Nid::SERIALNUMBER, "spoofed")
+            .unwrap();
         let mut req = X509ReqBuilder::new().unwrap();
         req.set_subject_name(&name.build()).unwrap();
         req.set_pubkey(pledge_key).unwrap();

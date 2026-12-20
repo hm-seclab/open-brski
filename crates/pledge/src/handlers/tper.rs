@@ -79,7 +79,8 @@ pub async fn handle_tper(
 
     let csr = pledge_lib::csr::create_csr(&private_key);
 
-    let requested_token_type = PlainTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
+    let requested_token_type =
+        PlainTokenType::from_content_type(accept).ok_or(ServerError::NotAcceptible)?;
 
     let x509 = brski_prm_artifacts::ietf_voucher::pki::X509::from(
         state.read().await.config.idevid_certificate.clone(),
