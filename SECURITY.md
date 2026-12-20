@@ -49,7 +49,11 @@ Not vulnerabilities, because they are documented design limits (see
   sales integration on the MASA.
 - No revocation checks (vouchers that demand them are refused); pledges check validity periods
   only when built with the `clock` feature.
-- The MASA URI comes from the configuration, not from the IDevID; there is no mDNS discovery.
+- The MASA URI comes from the configuration, not from the IDevID; the registrar is not discovered
+  either.
+- Pledge discovery over mDNS returns whatever anyone on the link advertises (see
+  [Pledge discovery](#pledge-discovery-dns-sd-over-mdns)): a forged or hijacked advertisement
+  that only makes the agent talk to the wrong host is not a vulnerability.
 - The test keys in `reference_keys/` and the ones `open-brski test-certs` writes are public test
   material.
 - Anyone who can read a component's configuration and key files controls that component.
@@ -187,6 +191,30 @@ and checked against an anchor it already has (`crates/pledge-lib/src/svr.rs`,
 
 Certificate chains in `pledge-lib` are checked without OpenSSL and support ECDSA P-256 with
 SHA-256 only (`crates/pledge-lib/src/trust.rs`).
+
+#### Pledge discovery (DNS-SD over mDNS)
+
+The pledge advertises `<serial>._brski-pledge._tcp.local` (BRSKI-PRM section 6.1.2); with
+`autodiscover` the agent browses for it (`crates/pledge/src/mdns.rs`,
+`crates/registrar-agent/src/mdns.rs`). mDNS has no authentication: anyone on the link can
+advertise any serial number at any address, or answer for a real pledge.
+
+- Discovery only finds candidates. Which serial number a pledge has, and whether it is genuine,
+  is decided by the signed PVR and PER: their x5c chain must end in the manufacturer CA and their
+  serial number must be the IDevID's (see the registrar checks above). A host that advertises a
+  foreign serial number cannot produce these artifacts.
+- With `bootstrap_serials` set, the agent takes only those serial numbers; an empty list takes
+  any advertised pledge, which an attacker can then add to the candidates.
+- The browse is bounded: at most `autodiscover_timeout_ms` (validated, at most 60 s) and at most
+  `autodiscover_max_pledges` pledges (at most 1024). Instance names outside RFC 6763 (control
+  characters, more than 63 octets), other service types, answers without a usable address and
+  further answers for an already found serial number are dropped.
+- An attacker on the link can hide a pledge or redirect the agent to another host, which stops
+  bootstrapping (denial of service, as for any on-path attacker); the agent falls back to
+  `pledge_url` only if nothing is found.
+- Advertising reveals the pledge's serial number to the link (BRSKI-PRM section 12.4). The
+  pledge answers browses as well as queries for its own name; `mdns_advertise = false` turns
+  both off. With the default `bind_address` of `127.0.0.1` it announces itself on loopback only.
 
 #### Operator → registrar-agent (`/init`, plain HTTP)
 

@@ -1,4 +1,5 @@
 pub mod defaults;
+pub mod discovery;
 pub mod error;
 pub mod media_type;
 pub mod middleware;

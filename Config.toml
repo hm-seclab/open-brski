@@ -24,9 +24,11 @@ registrar_ca_certificate = "reference_keys/registrar/certificate-authority/regis
 registrar_url = "https://localhost:3001"
 pledge_url = "http://localhost:3002"
 bootstrap_serials = ["00-D0-E5-F2-00-02"]
+autodiscover = false # true: find the pledge via mDNS, pledge_url is the fallback
 
 [pledge]
 idevid_certificate = "reference_keys/pledge/pledge.cert"
 idevid_privkey = "reference_keys/pledge/pledge.key"
 vendor_ca_certificate = "reference_keys/masa/certificate-authority/vendor-ca.cert"
 idev_id = "00-D0-E5-F2-00-02"
+mdns_advertise = true # as 00-D0-E5-F2-00-02._brski-pledge._tcp.local

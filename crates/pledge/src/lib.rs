@@ -1,4 +1,5 @@
 mod handlers;
+pub mod mdns;
 mod parsed_config;
 mod server;
 
@@ -27,7 +28,15 @@ pub async fn start(config: PledgeConfig) -> anyhow::Result<JoinHandle<()>, AppEr
 
     event!(Level::INFO, "Starting Server on {}", address);
 
-    let server_handle = tokio::spawn(async {
+    // BRSKI-PRM section 6.1.2: advertise once the port is bound, for as long as the server runs.
+    let advertisement = mdns::advertise_if_enabled(
+        parsed_config.config.mdns_advertise,
+        &parsed_config.config.idev_id,
+        listener.local_addr()?,
+    );
+
+    let server_handle = tokio::spawn(async move {
+        let _advertisement = advertisement;
         if let Err(e) = axum::serve(listener, app).await {
             event!(Level::ERROR, "Pledge server stopped: {e}");
         }

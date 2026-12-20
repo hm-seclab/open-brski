@@ -27,6 +27,10 @@ signeable-payload = { workspace = true, features = ["jws", "cose"] }
 base64.workspace = true
 openssl.workspace = true
 ciborium.workspace = true
+mdns-sd.workspace = true
+
+[dev-dependencies]
+pledge.workspace = true
 
 [lints]
 workspace = true

@@ -10,8 +10,18 @@ pub struct RegistrarAgentConfig {
     #[serde(default = "crate::util::default_bind_address")]
     pub bind_address: String,
     pub port: String,
+    /// Serial numbers of the pledges to bootstrap. With `autodiscover`, only discovered pledges
+    /// with one of these serials are used; an empty list accepts every discovered pledge.
     pub bootstrap_serials: Vec<String>,
+    /// Discover pledges with DNS-SD over mDNS (`_brski-pledge._tcp.local`, BRSKI-PRM section
+    /// 6.1.2). If nothing is found, the agent falls back to `pledge_url`.
     pub autodiscover: bool,
+    /// How long one mDNS browse for pledges runs at most, in milliseconds.
+    #[serde(default = "default_autodiscover_timeout_ms")]
+    pub autodiscover_timeout_ms: u64,
+    /// Upper bound of pledges one browse returns; anyone on the link can advertise.
+    #[serde(default = "default_autodiscover_max_pledges")]
+    pub autodiscover_max_pledges: usize,
     pub autodiscover_registrar: bool,
     pub ee_certificate: RelativePathBuf,
     pub ee_key: RelativePathBuf,
@@ -41,6 +51,18 @@ fn default_pledge_data_format() -> PledgeDataFormat {
     PledgeDataFormat::Json
 }
 
+fn default_autodiscover_timeout_ms() -> u64 {
+    3000
+}
+
+fn default_autodiscover_max_pledges() -> usize {
+    16
+}
+
+/// Limits for the discovery options, so a configuration cannot make a browse unbounded.
+const AUTODISCOVER_TIMEOUT_MS: std::ops::RangeInclusive<u64> = 100..=60_000;
+const AUTODISCOVER_MAX_PLEDGES: std::ops::RangeInclusive<usize> = 1..=1024;
+
 impl Default for RegistrarAgentConfig {
     fn default() -> Self {
         Self {
@@ -48,6 +70,8 @@ impl Default for RegistrarAgentConfig {
             port: "3003".to_owned(),
             bootstrap_serials: vec![],
             autodiscover: false,
+            autodiscover_timeout_ms: default_autodiscover_timeout_ms(),
+            autodiscover_max_pledges: default_autodiscover_max_pledges(),
             ee_certificate: RelativePathBuf::from(
                 "/etc/open-brski/conf/registrar-agent/ee_certificate.pem",
             ),
@@ -105,6 +129,28 @@ impl Validate for RegistrarAgentConfig {
             ));
         }
 
+        if !AUTODISCOVER_TIMEOUT_MS.contains(&self.autodiscover_timeout_ms) {
+            return Err(anyhow!(
+                "registrar-agent: autodiscover_timeout_ms must be within {AUTODISCOVER_TIMEOUT_MS:?}"
+            ));
+        }
+
+        if !AUTODISCOVER_MAX_PLEDGES.contains(&self.autodiscover_max_pledges) {
+            return Err(anyhow!(
+                "registrar-agent: autodiscover_max_pledges must be within {AUTODISCOVER_MAX_PLEDGES:?}"
+            ));
+        }
+
+        if self.autodiscover {
+            for serial in &self.bootstrap_serials {
+                common::discovery::check_instance_name(serial).map_err(|e| {
+                    anyhow!(
+                        "registrar-agent: bootstrap_serials cannot be discovered over mDNS: {e}"
+                    )
+                })?;
+            }
+        }
+
         Ok(())
     }
 }
@@ -120,6 +166,12 @@ pub struct NullableRegistrarAgentConfig {
     #[arg(short, long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub autodiscover: Option<bool>,
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autodiscover_timeout_ms: Option<u64>,
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autodiscover_max_pledges: Option<usize>,
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub autodiscover_registrar: Option<bool>,

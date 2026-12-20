@@ -18,6 +18,16 @@ pub struct PledgeConfig {
     /// Format of the pledge's artifacts: "cbor" (COSE signatures) or "json" (JWS signatures).
     #[serde(default)]
     pub data_format: PledgeDataFormat,
+    /// Advertise the pledge with DNS-SD over mDNS as `<idev_id>._brski-pledge._tcp.local`
+    /// (BRSKI-PRM section 6.1.2). Only on the interface of `bind_address`, or on all interfaces
+    /// if that is unspecified (`0.0.0.0`, `::`); on loopback the default bind address keeps the
+    /// advertisement on this host.
+    #[serde(default = "default_mdns_advertise")]
+    pub mdns_advertise: bool,
+}
+
+fn default_mdns_advertise() -> bool {
+    true
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -48,6 +58,11 @@ impl Validate for PledgeConfig {
         if !self.vendor_ca_certificate.relative().exists() {
             return Err(anyhow!("vendor_ca_certificate does not exist".to_owned()));
         }
+
+        if self.mdns_advertise {
+            common::discovery::check_instance_name(&self.idev_id)
+                .map_err(|e| anyhow!("pledge: idev_id cannot be advertised over mDNS: {e}"))?;
+        }
         Ok(())
     }
 }
@@ -68,6 +83,7 @@ impl Default for PledgeConfig {
                 "/etc/open-brski/conf/pledge/vendor-ca.cert",
             ),
             data_format: PledgeDataFormat::default(),
+            mdns_advertise: default_mdns_advertise(),
         }
     }
 }
@@ -88,4 +104,7 @@ pub struct NullablePledgeConfig {
     #[clap(value_parser = parse_relative_path_buf)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub idevid_privkey: Option<RelativePathBuf>,
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mdns_advertise: Option<bool>,
 }

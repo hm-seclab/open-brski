@@ -1,4 +1,5 @@
 mod client;
+pub mod mdns;
 mod parsed_config;
 mod pledge_communicator;
 mod server;

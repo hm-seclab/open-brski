@@ -60,6 +60,9 @@ strum = { version = "0.28", features = ["derive"] }
 # Pinned: a release candidate may change its API between candidates.
 cms = { version = "=0.3.0-rc.2", default-features = false }
 
+# DNS-SD over mDNS for pledge discovery (BRSKI-PRM section 6.1.2); pure Rust, no system daemon.
+mdns-sd = { version = "0.23", default-features = false, features = ["async"] }
+
 # Crates
 cli = { path = "./crates/cli" }
 common = { path = "./crates/common"}

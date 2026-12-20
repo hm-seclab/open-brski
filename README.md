@@ -117,12 +117,14 @@ registrar_ca_certificate = "reference_keys/registrar/certificate-authority/regis
 registrar_url = "https://localhost:3001"
 pledge_url = "http://localhost:3002"
 bootstrap_serials = ["00-D0-E5-F2-00-02"]
+autodiscover = false # true: find the pledge via mDNS, pledge_url is the fallback
 
 [pledge]
 idevid_certificate = "reference_keys/pledge/pledge.cert"
 idevid_privkey = "reference_keys/pledge/pledge.key"
 vendor_ca_certificate = "reference_keys/masa/certificate-authority/vendor-ca.cert"
 idev_id = "00-D0-E5-F2-00-02"
+mdns_advertise = true # as 00-D0-E5-F2-00-02._brski-pledge._tcp.local
 ```
 
 Ports default to 3000 (MASA), 3001 (registrar), 3002 (pledge) and 3003 (registrar-agent). Every
@@ -143,6 +145,38 @@ pledge's data format (`application/json` or `application/cbor`), and `GET /.well
 the signature formats it uses. If a pledge answers 404 there, the registrar-agent falls back to
 `pledge_data_format` from its `[registrar_agent]` section (`json` by default) and to the
 signature format that goes with it (JWS for JSON, COSE for CBOR).
+
+#### Pledge discovery (mDNS)
+
+BRSKI-PRM section 6.1.2 makes DNS-SD over mDNS the minimum discovery of pledges:
+
+- The pledge advertises the Service Instance Name `<idev_id>._brski-pledge._tcp.local` with
+  its HTTP port in the SRV record and an empty TXT record (BRSKI-PRM defines no TXT keys). The
+  service name `brski-pledge` is the one BRSKI-PRM section 10.2 registers. `mdns_advertise`
+  (default `true`) switches this off. `idev_id` must then be a valid DNS-SD instance name: at
+  most 63 octets of UTF-8, no control characters (RFC 6763 section 4.1.1).
+- What is advertised follows `bind_address`. With the default `127.0.0.1` the pledge announces
+  itself on loopback only, so only an agent on the same host finds it. With a specific address
+  it announces that address on its interface; with `0.0.0.0` or `::` all addresses of the
+  host's interfaces (IPv4 only for `0.0.0.0`).
+- The registrar-agent browses `_brski-pledge._tcp.local` when `autodiscover = true` (default
+  `false`). With `bootstrap_serials` set, it takes only pledges with these serial numbers and
+  stops as soon as it has all of them; with an empty list it takes every pledge it finds. The
+  browse ends after `autodiscover_timeout_ms` (default 3000, 100 to 60000) or at
+  `autodiscover_max_pledges` pledges (default 16, 1 to 1024). The pledge URL is
+  `http://<address>:<port>` from the answer, IPv4 preferred; IPv6 link-local addresses are
+  skipped.
+- If discovery is off, fails or finds nothing, the agent uses `pledge_url` with
+  `bootstrap_serials` as before.
+
+Discovery only names candidates: anyone on the link can advertise any serial number. Trust comes
+from the signed artifacts, see [Trust model](#trust-model).
+
+mDNS needs incoming UDP on port 5353. With the macOS application firewall on, a freshly built
+`open-brski` binary gets no incoming packets until it is allowed, and discovery then finds
+nothing. `scripts/smoke-test.sh` therefore accepts the fallback to `pledge_url` in its mDNS run
+unless `SMOKE_REQUIRE_MDNS=1` is set; `cargo test -p registrar-agent --test mdns_discovery --
+--ignored` runs the discovery test on loopback.
 
 ### Transport security
 
@@ -184,7 +218,9 @@ CA and with the serial number from the verified IDevID.
 - Revocation checks are not supported; vouchers that demand them are refused. Validity periods
   are only checked by servers and by pledges built with the `clock` feature.
 - The MASA URI is taken from the configuration, not from the IDevID.
-- Pledge discovery over mDNS is not implemented: the agent bootstraps the pledge at `pledge_url`.
+- Pledge discovery browses the service type and resolves the instances it finds; mdns-sd offers
+  no query for a single instance name, so a pledge that answers only queries naming its serial
+  number (BRSKI-PRM section 12.4) is not found. The pledge in turn always answers browses.
 - The servers depend on OpenSSL; `pledge-lib` does not.
 - The MASA audit-log (RFC 8995 section 5.8) is kept in memory: it starts empty with every MASA
   start, holds at most 1024 entries per device and never returns a `Location` URL. The registrar
