@@ -19,6 +19,8 @@ pub enum VoucherError {
     NonceRequired,
     #[error("Voucher nonce does not match pledge nonce")]
     NonceMismatch,
+    #[error("Voucher demands revocation checks, which are not supported")]
+    RevocationChecksUnsupported,
 
     #[error("Missing pinnsed-domain-cert field in voucher on pledge. See more at RFC 8995 section 5.6.1")]
     MissingPinnedDomainCert,

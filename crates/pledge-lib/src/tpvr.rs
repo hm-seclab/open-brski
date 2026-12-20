@@ -10,11 +10,18 @@ pub struct TransformTpvrArgs {
     pub pledge_idevid_key: Vec<u8>,
 }
 
-pub fn transform_tpvr(args: TransformTpvrArgs) -> anyhow::Result<Signed<VoucherRequest>> {
+pub struct TransformTpvrResult {
+    pub signed_pvr: Signed<VoucherRequest>,
+    /// The nonce in the PVR. Keep it until the voucher arrives and pass it to `transform_svr`.
+    pub nonce: Vec<u8>,
+}
+
+pub fn transform_tpvr(args: TransformTpvrArgs) -> anyhow::Result<TransformTpvrResult> {
     let voucher_request = create_voucher_requst(CreateVoucherRequestArgs {
         serial_number: args.serial_number.clone(),
         trigger: args.trigger.clone(),
     });
+    let nonce = voucher_request.details.nonce.clone().unwrap_or_default();
 
     info!("Building tPVR response");
     let pvr_response = brski_prm_artifacts::pvr::response::PledgeVoucherRequestResponse::new(
@@ -39,7 +46,10 @@ pub fn transform_tpvr(args: TransformTpvrArgs) -> anyhow::Result<Signed<VoucherR
         .into_signeable_boxed(signer)
         .sign(args.pledge_idevid_key, ctx)?;
     info!("Sending signed data: {:#?}", signed);
-    Ok(signed)
+    Ok(TransformTpvrResult {
+        signed_pvr: signed,
+        nonce,
+    })
 }
 
 struct CreateVoucherRequestArgs {
@@ -52,7 +62,8 @@ fn create_voucher_requst(args: CreateVoucherRequestArgs) -> VoucherRequest {
     #[cfg(not(feature = "clock"))]
     let created_on = None;
 
-    let nonce = rand::random::<u32>();
+    // 128 random bits, so a voucher for an earlier request never carries a matching nonce.
+    let nonce = rand::random::<[u8; 16]>();
 
     let requested_assertion =
         brski_prm_artifacts::ietf_voucher::assertion::Assertion::AgentProximity;
@@ -62,7 +73,7 @@ fn create_voucher_requst(args: CreateVoucherRequestArgs) -> VoucherRequest {
         );
 
     voucher_request_details.created_on = created_on;
-    voucher_request_details.nonce = Some(nonce.to_string().into_bytes());
+    voucher_request_details.nonce = Some(nonce.to_vec());
     voucher_request_details.serial_number = args.serial_number.clone();
     voucher_request_details.assertion = Some(requested_assertion);
     voucher_request_details.agent_provided_proximity_registrar_cert =

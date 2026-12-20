@@ -43,11 +43,20 @@ pub async fn handle_svr(
         .map_err(|_| ServerError::BadRequest)?;
 
     let config = state.read().await.config.clone();
+    let nonce = state
+        .read()
+        .await
+        .pending_nonce
+        .clone()
+        .ok_or(ServerError::Forbidden(
+            "No voucher request outstanding".to_string(),
+        ))?;
     let args: TransformSvrArgs = TransformSvrArgs {
         token_type,
         raw_issued_voucher: bytes.to_vec(),
         vendor_trust_anchor: config.vendor_ca_certificate.into(),
         serial_number: config.config.idev_id,
+        nonce: Some(nonce),
     };
 
     let voucher: VoucherArtifact = pledge_lib::svr::transform_svr(args)?;
@@ -59,7 +68,12 @@ pub async fn handle_svr(
         .ok_or(ServerError::BadRequest)?;
 
     // Only a voucher from our manufacturer's MASA gets here, so its pinned cert is the domain.
-    state.write().await.trust_anchor = Some(trust_anchor);
+    {
+        let mut state = state.write().await;
+        state.trust_anchor = Some(trust_anchor);
+        // The nonce is used up: the same voucher must not be accepted twice.
+        state.pending_nonce = None;
+    }
 
     let pledge_idevid_cert = state.read().await.config.idevid_certificate.clone();
     let pledge_idevid_key = state.read().await.config.idevid_privkey.clone();

@@ -1,5 +1,5 @@
 use brski_prm_artifacts::{
-    ietf_voucher::{artifact::VoucherArtifact, pki::X509},
+    ietf_voucher::{artifact::VoucherArtifact, pki::X509, target::ValidityCtx},
     status::voucher::status::VoucherStatus,
     token_type::{PlainTokenType, VoucherTokenType},
 };
@@ -16,6 +16,9 @@ pub struct TransformSvrArgs {
     pub vendor_trust_anchor: X509,
     /// The pledge's own serial number; the voucher must name it.
     pub serial_number: String,
+    /// The nonce from the pledge's voucher request; the voucher must carry it. `None` only for
+    /// pledges that accept nonceless vouchers, which can be replayed until they expire.
+    pub nonce: Option<Vec<u8>>,
 }
 
 pub fn transform_svr(args: TransformSvrArgs) -> anyhow::Result<VoucherArtifact> {
@@ -40,14 +43,11 @@ pub fn transform_svr(args: TransformSvrArgs) -> anyhow::Result<VoucherArtifact> 
     let anchor = trust::parse(&args.vendor_trust_anchor)?;
     trust::verify_chain(&anchor, &chain)?;
 
-    anyhow::ensure!(
-        voucher.details.serial_number == args.serial_number,
-        "Voucher is for a different pledge"
-    );
-    anyhow::ensure!(
-        voucher.details.pinned_domain_cert.is_some(),
-        "Voucher has no pinned-domain-cert"
-    );
+    voucher.verify(Some(ValidityCtx {
+        serial: Some(&args.serial_number),
+        nonce: args.nonce.as_deref(),
+        idevid_isser_kid: None,
+    }))?;
     Ok(voucher)
 }
 

@@ -1,5 +1,3 @@
-use std::str::FromStr;
-
 use chrono::{DateTime, Utc};
 use serde_with::serde_as;
 
@@ -15,14 +13,9 @@ pub struct VoucherArtifact {
 }
 
 impl VoucherArtifact {
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "meant for the pledge's nonce check, not wired up yet"
-        )
-    )]
-    fn verify(&self, validity_information: Option<ValidityCtx>) -> Result<(), VoucherError> {
+    /// The pledge's checks on a voucher whose signature it has already verified (RFC 8995
+    /// section 5.6.1): consistent dates, expiry, serial number, nonce and pinned-domain-cert.
+    pub fn verify(&self, validity_information: Option<ValidityCtx>) -> Result<(), VoucherError> {
         self.details.verify(validity_information)
     }
 }
@@ -137,13 +130,6 @@ impl std::fmt::Debug for VoucherArtifactDetails {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "meant for the pledge's nonce check, not wired up yet"
-    )
-)]
 impl VoucherArtifactDetails {
     /// Verifies the voucher for the given target. Vouchers without expiry date *and* without nonces are valid in this context. MASA services must make sure to make an informed security decision.
     fn verify(&self, validity_information: Option<ValidityCtx>) -> Result<(), VoucherError> {
@@ -196,12 +182,9 @@ impl VoucherArtifactDetails {
         if let (Some(expires_on), Some(pinned_domain_cert)) =
             (self.expires_on, &self.pinned_domain_cert)
         {
-            let not_after_str = pinned_domain_cert.not_after().to_string();
-
-            let parsed_time: DateTime<Utc> = chrono::DateTime::from_str(&not_after_str)
-                .map_err(|_| VoucherError::InvalidExpiry)?;
-            if expires_on < parsed_time {
-                // this is not correct for now, we have to also consider the certificate chain
+            // The voucher must not outlive the certificate it pins.
+            let expires_on = openssl::asn1::Asn1Time::from_unix(expires_on.timestamp())?;
+            if *pinned_domain_cert.not_after() < expires_on {
                 return Err(VoucherError::InvalidExpiry);
             }
         }
@@ -226,9 +209,10 @@ impl VoucherArtifactDetails {
             return Err(VoucherError::IssuerKidRequired);
         }
 
-        // We currently do not support revocation checks.
+        // We currently do not support revocation checks, so we can not honour a voucher that
+        // demands them.
         if self.domain_cert_revocation_checks {
-            todo!("Verifying the revocation status is a complex task and not implemented yet")
+            return Err(VoucherError::RevocationChecksUnsupported);
         }
 
         // If the voucher artifact features a nonce, the pledge must supply a nonce as well for verification proccesses.
@@ -236,14 +220,11 @@ impl VoucherArtifactDetails {
             return Err(VoucherError::NonceRequired);
         }
 
-        // If both are present, the nonces must match.
-        if let Some(nonce) = &self.nonce {
-            if let Some(pvi_nonce) = ctx.nonce {
-                // TODO not sure if this works!
-                let converted_nonce: Vec<u8> = pvi_nonce.into();
-                if *nonce != converted_nonce {
-                    return Err(VoucherError::NonceMismatch);
-                }
+        // A pledge that sent a nonce accepts only a voucher with exactly that nonce, so an old
+        // voucher can not be replayed.
+        if let Some(expected) = ctx.nonce {
+            if self.nonce.as_deref() != Some(expected) {
+                return Err(VoucherError::NonceMismatch);
             }
         }
 

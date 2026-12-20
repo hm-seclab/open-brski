@@ -1,5 +1,6 @@
 //! Attacks from GHSA-h9gx-8hf8-6phv findings 4 and 5: the pledge must not install a domain
-//! trust anchor or an LDevID that it can not trace back to its configured anchors.
+//! trust anchor or an LDevID that it can not trace back to its configured anchors. Also: a
+//! voucher must answer the pledge's current request (nonce), so an old one can not be replayed.
 
 use brski_prm_artifacts::{
     ietf_voucher::{
@@ -18,6 +19,7 @@ use rcgen::{CertificateParams, DnType, KeyPair};
 use signeable_payload::{header::HeaderSet, BasicSigningContext, Unsigned};
 
 const SERIAL: &str = "00-D0-E5-F2-00-02";
+const NONCE: &[u8] = b"current-request-nonce";
 
 fn x509(cert: &rcgen::Certificate) -> X509 {
     X509::try_from(cert.der().to_vec()).unwrap()
@@ -29,9 +31,19 @@ fn voucher(
     serial: &str,
     domain: &rcgen::Certificate,
 ) -> Vec<u8> {
+    voucher_with_nonce(masa, serial, domain, Some(NONCE))
+}
+
+fn voucher_with_nonce(
+    masa: &(rcgen::Certificate, KeyPair),
+    serial: &str,
+    domain: &rcgen::Certificate,
+    nonce: Option<&[u8]>,
+) -> Vec<u8> {
     let details = VoucherArtifactDetails {
         serial_number: serial.to_string(),
         pinned_domain_cert: Some(x509(domain)),
+        nonce: nonce.map(<[u8]>::to_vec),
         ..Default::default()
     };
     let mut header = HeaderSet::new();
@@ -50,6 +62,7 @@ fn svr(raw: Vec<u8>, vendor_ca: &rcgen::Certificate) -> anyhow::Result<VoucherAr
         token_type: VoucherTokenType::COSE,
         vendor_trust_anchor: x509(vendor_ca),
         serial_number: SERIAL.to_string(),
+        nonce: Some(NONCE.to_vec()),
     })
 }
 
@@ -84,6 +97,20 @@ fn rejects_voucher_for_other_pledge() {
         &c.vendor_ca.0
     )
     .is_err());
+}
+
+#[test]
+fn rejects_voucher_for_an_earlier_request() {
+    let c = example_certs::generate_certs();
+    let old = voucher_with_nonce(&c.vendor, SERIAL, &c.registrar_ca.0, Some(b"old-nonce"));
+    assert!(svr(old, &c.vendor_ca.0).is_err());
+}
+
+#[test]
+fn rejects_nonceless_voucher_when_a_nonce_was_sent() {
+    let c = example_certs::generate_certs();
+    let nonceless = voucher_with_nonce(&c.vendor, SERIAL, &c.registrar_ca.0, None);
+    assert!(svr(nonceless, &c.vendor_ca.0).is_err());
 }
 
 /// An LDevID for `key` with `serial`, issued by `ca`.

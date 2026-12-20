@@ -20,6 +20,8 @@ pub struct State {
     pub cacerts: Option<Vec<X509>>,
     pub ldevid_cert: Option<X509>,
     pub trust_anchor: Option<X509>,
+    /// The nonce of the last voucher request, until a voucher with it was accepted.
+    pub pending_nonce: Option<Vec<u8>>,
 }
 
 impl Debug for State {
@@ -39,6 +41,7 @@ pub async fn get_app(config: &ParsedConfig) -> anyhow::Result<Router<()>, AppErr
         cacerts: None,
         ldevid_cert: None,
         trust_anchor: None,
+        pending_nonce: None,
     };
 
     let server_state = Arc::new(RwLock::new(state));
