@@ -306,12 +306,16 @@ fn pledge_accepts_countersigned_voucher_figure_56() {
     let v = prm_svr(raw.clone(), nonce_of_pvr(), shown_registrar()).unwrap();
     assert_eq!(v.details.serial_number, PRM_SERIAL);
 
-    // Red checks: another nonce, or a registrar of the same domain that did not countersign.
-    let err = prm_svr(raw.clone(), b"other".to_vec(), shown_registrar()).unwrap_err();
-    assert_eq!(err.failure, VoucherFailure::Voucher);
+    // The trigger may have shown another registrar of the domain than the one that countersigned
+    // (BRSKI-PRM section 7.6, steps 3 and 4): here the RVR signer of Figure 54.
     let rvr_signer = verify!(VoucherRequest, &vector("prm23-fig54-rvr.json"), None).unwrap();
     let rvr_signer = x5c(rvr_signer.headers()).remove(0);
-    let err = prm_svr(raw, nonce_of_pvr(), rvr_signer).unwrap_err();
+    prm_svr(raw.clone(), nonce_of_pvr(), rvr_signer).unwrap();
+
+    // Red checks: another nonce, or a trigger with a certificate of another domain.
+    let err = prm_svr(raw.clone(), b"other".to_vec(), shown_registrar()).unwrap_err();
+    assert_eq!(err.failure, VoucherFailure::Voucher);
+    let err = prm_svr(raw, nonce_of_pvr(), prm_masa()).unwrap_err();
     assert_eq!(err.failure, VoucherFailure::Registrar);
 }
 
@@ -642,11 +646,9 @@ fn produced_voucher_has_the_shape_of_figure_56() {
     let fig56 = payload(&example);
     let (fig56_name, fig56_members) = module(&fig56);
     assert_eq!(name, fig56_name);
-    // open-brski always writes domain-cert-revocation-checks, as false; the examples leave it
-    // out. Otherwise the same members as Figures 56 and 22.
-    let mut ours = shape(members);
-    assert_eq!(ours.remove("domain-cert-revocation-checks"), Some("bool"));
-    assert_eq!(members["domain-cert-revocation-checks"], false);
+    // The same members as Figures 56 and 22. In particular no domain-cert-revocation-checks:
+    // false would forbid the pledge to check revocation (rfc8366bis), absent means plain PKIX.
+    let ours = shape(members);
     assert_eq!(ours, shape(fig56_members));
     let fig22 = vector_json("prm23-fig22-voucher-data.json");
     assert_eq!(ours, shape(module(&fig22).1));

@@ -10,13 +10,14 @@ use p256::{
 };
 use x509_cert::{
     der::{asn1::ObjectIdentifier, Decode, Encode},
-    ext::pkix::{name::DirectoryString, BasicConstraints, KeyUsage},
+    ext::pkix::{name::DirectoryString, BasicConstraints, ExtendedKeyUsage, KeyUsage},
     Certificate,
 };
 
 const ECDSA_WITH_SHA256: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.4.3.2");
 const SERIAL_NUMBER: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.4.5");
 const AUTHORITY_KEY_IDENTIFIER: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.35");
+const ID_KP_CMC_RA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.3.28");
 
 pub fn parse(der: impl AsRef<[u8]>) -> Result<Certificate> {
     Certificate::from_der(der.as_ref()).map_err(|e| anyhow!("Can not parse certificate: {e}"))
@@ -117,6 +118,15 @@ pub fn subject_serial_number(cert: &Certificate) -> Result<String> {
         .by_oid::<DirectoryString>(SERIAL_NUMBER)?
         .map(|s| s.value().into_owned())
         .ok_or_else(|| anyhow!("Certificate has no subject serialNumber"))
+}
+
+/// Whether the certificate is a registrar's (id-kp-cmcRA, RFC 8995 section 5.5.4).
+pub fn is_registrar(cert: &Certificate) -> Result<bool> {
+    let eku = cert
+        .tbs_certificate()
+        .get_extension::<ExtendedKeyUsage>()
+        .map_err(|_| anyhow!("Malformed extendedKeyUsage"))?;
+    Ok(eku.is_some_and(|(_, eku)| eku.0.contains(&ID_KP_CMC_RA)))
 }
 
 /// The certificate's SubjectPublicKeyInfo, DER encoded.

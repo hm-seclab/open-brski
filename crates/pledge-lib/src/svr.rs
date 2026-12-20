@@ -21,8 +21,9 @@ pub struct TransformSvrArgs {
     /// The nonce from the pledge's voucher request; the voucher must carry it. `None` only for
     /// pledges that accept nonceless vouchers, which can be replayed until they expire.
     pub nonce: Option<Vec<u8>>,
-    /// The registrar certificate the agent gave the pledge in the PVR trigger. A JWS voucher must
-    /// carry a signature by it, and it must chain to the voucher's pinned-domain-cert.
+    /// The registrar certificate the agent gave the pledge in the PVR trigger. It must chain to
+    /// the pinned-domain-cert of a JWS voucher, which must carry a signature by a registrar
+    /// certificate of that domain.
     pub registrar_cert: Option<X509>,
     /// The pledge's own IDevID certificate. A voucher with 'idevid-issuer' must name its
     /// AuthorityKeyIdentifier (rfc8366bis section 6.3).
@@ -165,33 +166,66 @@ pub fn transform_svr(args: TransformSvrArgs) -> Result<VoucherArtifact, SvrError
         .ok_or_else(|| anyhow::anyhow!("Voucher has no pinned-domain-cert"))
         .failing(Voucher)?;
 
-    // BRSKI-PRM section 7.6: the registrar's signature proves that the registrar the agent talked
-    // to holds the key of the domain the MASA pinned. Specified for JWS only.
+    // BRSKI-PRM section 7.6, steps 3 and 4. Specified for JWS only.
     if is_jws {
-        let registrar_cert = args
+        let domain = trust::parse(pinned).failing(Voucher)?;
+        // Step 3: the registrar certificate from the trigger belongs to the pinned domain.
+        let shown = args
             .registrar_cert
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("No registrar certificate to check the voucher"))
             .failing(Registrar)?;
-        let registrar = trust::verify_chain(
-            &trust::parse(pinned).failing(Voucher)?,
-            &[registrar_cert.as_ref().to_vec()],
-        )
-        .failing(Registrar)?;
-        let registrar_key = trust::public_key_der(&registrar).failing(Registrar)?;
-        RawSigned::<VoucherArtifact>::new(args.raw_issued_voucher)
-            .into_verifyable_boxed(
-                args.token_type
-                    .signature_type()
-                    .get_sv()
-                    .failing(Registrar)?,
-            )
-            .verify(Some(BasicVeryingContext {
-                pub_key: Some(registrar_key),
-            }))
-            .failing(Registrar)?;
+        trust::verify_chain(&domain, &[shown.as_ref().to_vec()]).failing(Registrar)?;
+        // Step 4: a registrar of the pinned domain signed the voucher, which proves that the
+        // registrar behind the agent holds a key of the domain the MASA pinned. In a domain
+        // with several registrars it need not be the one from the trigger.
+        let sv = || args.token_type.signature_type().get_sv::<VoucherArtifact>();
+        let signed_by_registrar = |chain: &Vec<Vec<u8>>| -> anyhow::Result<()> {
+            let signer = trust::verify_chain(&domain, chain)?;
+            anyhow::ensure!(trust::is_registrar(&signer)?, "Signer is no registrar");
+            RawSigned::<VoucherArtifact>::new(args.raw_issued_voucher.clone())
+                .into_verifyable_boxed(sv()?)
+                .verify(Some(BasicVeryingContext {
+                    pub_key: Some(trust::public_key_der(&signer)?),
+                }))?;
+            Ok(())
+        };
+        let chains = jws_signer_chains(&args.raw_issued_voucher).failing(Registrar)?;
+        if !chains
+            .iter()
+            .any(|chain| signed_by_registrar(chain).is_ok())
+        {
+            return Err(anyhow::anyhow!(
+                "No signature by a registrar of the pinned domain"
+            ))
+            .failing(Registrar);
+        }
     }
     Ok(voucher)
+}
+
+/// The x5c chains of the signatures of a General JWS JSON object (RFC 7515 section 7.2.1).
+fn jws_signer_chains(raw: &[u8]) -> anyhow::Result<Vec<Vec<Vec<u8>>>> {
+    use base64::{
+        engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+        Engine,
+    };
+    let jws: serde_json::Value = serde_json::from_slice(raw)?;
+    let signatures = jws["signatures"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("Not a General JWS JSON object"))?;
+    let mut chains = Vec::new();
+    for signature in signatures {
+        let protected = signature["protected"].as_str().unwrap_or_default();
+        let protected: serde_json::Value =
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(protected)?)?;
+        let mut chain = Vec::new();
+        for cert in protected["x5c"].as_array().into_iter().flatten() {
+            chain.push(STANDARD.decode(cert.as_str().unwrap_or_default())?);
+        }
+        chains.push(chain);
+    }
+    Ok(chains)
 }
 
 pub struct TransformVoucherStatusArgs {

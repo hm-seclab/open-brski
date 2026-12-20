@@ -90,8 +90,8 @@ pub struct VoucherArtifactDetails {
 
     /// A processing instruction to the pledge that it MUST (true) or MUST NOT (false) verify the revocation status for the pinned domain certificate.
     /// If this field is not set, then normal PKIX behavior applies to validation of the domain certificate.
-    #[serde(default)]
-    pub domain_cert_revocation_checks: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain_cert_revocation_checks: Option<bool>,
 
     /// A value that can be used by a pledge in some bootstrapping protocols to enable anti-replay protection.
     /// This node is optional because it is not used by all bootstrapping protocols.
@@ -250,7 +250,7 @@ impl VoucherArtifactDetails {
 
         // We currently do not support revocation checks, so we can not honour a voucher that
         // demands them.
-        if self.domain_cert_revocation_checks {
+        if self.domain_cert_revocation_checks == Some(true) {
             return Err(VoucherError::RevocationChecksUnsupported);
         }
 
@@ -379,7 +379,7 @@ mod tests {
                 expires_on: Some("2018-01-01T00:00:00.000Z".parse().unwrap()),
                 idevid_issuer: None,
                 pinned_domain_cert: None,
-                domain_cert_revocation_checks: false,
+                domain_cert_revocation_checks: Some(false),
                 nonce: None,
                 pinned_domain_pubk: None,
                 pinned_domain_pubk_sha256: None,

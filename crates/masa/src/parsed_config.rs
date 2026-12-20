@@ -11,7 +11,7 @@ pub(crate) struct ParsedConfig {
     pub(crate) ca_certificate: X509,
     pub(crate) masa_certificate: X509,
     pub(crate) masa_key: Vec<u8>,
-    /// TLS server with the MASA certificate; only the configured registrar may connect.
+    /// TLS server with the MASA certificate; only the configured registrars may connect.
     pub(crate) tls_server: Option<common::tls::ServerTls>,
 }
 
@@ -40,8 +40,17 @@ pub(crate) fn parse_config(config: MasaConfig) -> anyhow::Result<ParsedConfig, A
         &config.masa_certificate.relative(),
         &config.masa_key.relative(),
     )?;
-    let registrar = X509::from_pem(&std::fs::read(config.registrar_ee_certificate.relative())?)?;
-    let tls_server = common::tls::server_config(&identity, vec![registrar.to_der()?.into()])?;
+    let mut registrars = Vec::new();
+    for path in
+        std::iter::once(&config.registrar_ee_certificate).chain(&config.registrar_ee_certificates)
+    {
+        registrars.push(
+            X509::from_pem(&std::fs::read(path.relative())?)?
+                .to_der()?
+                .into(),
+        );
+    }
+    let tls_server = common::tls::server_config(&identity, registrars)?;
 
     Ok(ParsedConfig {
         tls_server: Some(tls_server),

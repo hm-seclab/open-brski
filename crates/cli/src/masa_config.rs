@@ -15,7 +15,12 @@ pub struct MasaConfig {
     pub ca_certificate: RelativePathBuf,
     pub masa_certificate: RelativePathBuf,
     pub masa_key: RelativePathBuf,
+    /// Registrar EE certificate: the only TLS clients the MASA accepts are this one and those in
+    /// `registrar_ee_certificates`.
     pub registrar_ee_certificate: RelativePathBuf,
+    /// Further registrar EE certificates, accepted like `registrar_ee_certificate`.
+    #[serde(default)]
+    pub registrar_ee_certificates: Vec<RelativePathBuf>,
 }
 impl Validate for MasaConfig {
     fn validate(&self) -> anyhow::Result<()> {
@@ -36,6 +41,15 @@ impl Validate for MasaConfig {
         }
         if !self.registrar_ee_certificate.relative().exists() {
             return Err(anyhow!("masa: registrar_ee_certificate does not exist"));
+        }
+        if self
+            .registrar_ee_certificates
+            .iter()
+            .any(|c| !c.relative().exists())
+        {
+            return Err(anyhow!(
+                "masa: an entry of registrar_ee_certificates does not exist"
+            ));
         }
         Ok(())
     }
@@ -58,6 +72,7 @@ impl Default for MasaConfig {
             registrar_ee_certificate: RelativePathBuf::from(
                 "/etc/open-brski/conf/registrar/signing-authority/registrar.cert",
             ),
+            registrar_ee_certificates: Vec::new(),
         }
     }
 }

@@ -235,7 +235,7 @@ unless `SMOKE_REQUIRE_MDNS=1` is set; `cargo test -p registrar-agent --test mdns
 | Connection | Protection |
 |---|---|
 | Registrar-agent → registrar | TLS 1.3, mutual: the agent trusts only `registrar_ca_certificate`; the registrar accepts only the certificates in `reg_agt_ee_cert` and `reg_agt_ee_certs` |
-| Registrar → MASA | TLS 1.3, mutual: the registrar trusts only `masa_ca_certificate` and connects only to allowed MASA hosts; the MASA accepts only `registrar_ee_certificate` |
+| Registrar → MASA | TLS 1.3, mutual: the registrar trusts only `masa_ca_certificate` and connects only to allowed MASA hosts; the MASA accepts only `registrar_ee_certificate` and `registrar_ee_certificates` |
 | Registrar-agent → pledge | plain HTTP, as in BRSKI-PRM: every artifact is signed and checked as below |
 | Operator → registrar-agent (`/init`) | plain HTTP on loopback |
 
@@ -267,11 +267,8 @@ CA and with the serial number from the verified IDevID.
 - COSE vouchers carry no registrar signature: BRSKI-PRM specifies the countersigned voucher only
   for JWS, and cBRSKI (draft-ietf-anima-constrained-voucher-32) defines none either. A COSE pledge
   therefore has no proof that the registrar holds the pinned domain's key.
-- Peers are pinned by configuration (a list of registrar-agents per registrar, one registrar per
-  MASA). There is no enrollment of further agents and no sales integration on the MASA.
-- A JWS pledge checks the registrar countersignature with the certificate from its trigger, so
-  a voucher a second registrar of the domain obtained for it is refused by the pledge; COSE
-  vouchers carry no countersignature.
+- Peers are pinned by configuration (a list of registrar-agents per registrar, a list of
+  registrars per MASA). There is no enrollment of further agents and no sales integration on the MASA.
 - Revocation checks are not supported; vouchers that demand them are refused. Validity periods
   are only checked by servers and by pledges built with the `clock` feature.
 - Pledge discovery browses the service type and resolves the instances it finds; mdns-sd offers

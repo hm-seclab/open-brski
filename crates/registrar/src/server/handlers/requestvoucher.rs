@@ -148,6 +148,8 @@ pub async fn handle_requestvoucher(
     let reg_cert_x509: X509 = state.config.registrar_certificate.clone().into();
     let mut headers = HeaderSet::new();
     headers.set_algorithm(Algorithm::ES256.to_string(), true);
+    // As in BRSKI-PRM Figure 56; optional in jws-voucher section 3.2.
+    headers.set_token_type(requested_token_type.as_token_type(), true);
 
     headers.set_x509_certificate_chain(&[reg_cert_x509], true);
 

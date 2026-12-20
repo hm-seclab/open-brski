@@ -132,7 +132,7 @@ fn c5_voucher() {
         voucher.details.created_on,
         Some("2022-12-06T20:23:30.708Z".parse().unwrap())
     );
-    assert!(!voucher.details.domain_cert_revocation_checks);
+    assert_eq!(voucher.details.domain_cert_revocation_checks, Some(false));
     assert!(voucher.details.nonce.is_some());
     assert!(voucher.details.pinned_domain_cert.is_some());
 

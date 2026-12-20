@@ -223,6 +223,38 @@ fn rejects_jws_voucher_countersigned_by_other_domain() {
 }
 
 #[test]
+fn accepts_jws_voucher_countersigned_by_another_registrar_of_the_domain() {
+    // BRSKI-PRM section 7.6: the signature is checked with the pinned domain certificate, so the
+    // registrar that countersigns need not be the one from the trigger.
+    let c = example_certs::generate_certs();
+    let second = example_certs::generate_owner_cert(
+        "registrar-2.example.com",
+        &c.registrar_ca.0,
+        &c.registrar_ca.1,
+    );
+    let raw = jws_voucher(&c.vendor, &second, &c.registrar_ca.0);
+    jws_svr(raw, &c, &c.registrar.0).unwrap();
+}
+
+#[test]
+fn rejects_jws_voucher_countersigned_by_a_domain_certificate_that_is_no_registrar() {
+    // The agent's certificate is from the domain CA too, but lacks id-kp-cmcRA.
+    let c = example_certs::generate_certs();
+    let raw = jws_voucher(&c.vendor, &c.registrar_agent, &c.registrar_ca.0);
+    let err = jws_svr(raw, &c, &c.registrar.0).unwrap_err();
+    assert_eq!(err.failure, VoucherFailure::Registrar);
+}
+
+#[test]
+fn rejects_jws_voucher_when_the_trigger_showed_another_domain() {
+    let c = example_certs::generate_certs();
+    let evil = example_certs::generate_certs();
+    let raw = jws_voucher(&c.vendor, &c.registrar, &c.registrar_ca.0);
+    let err = jws_svr(raw, &c, &evil.registrar.0).unwrap_err();
+    assert_eq!(err.failure, VoucherFailure::Registrar);
+}
+
+#[test]
 fn rejects_jws_voucher_without_registrar_signature() {
     let c = example_certs::generate_certs();
     let raw = jws_voucher(&c.vendor, &c.registrar, &c.registrar_ca.0);

@@ -62,10 +62,7 @@ pub(crate) fn parse_config(config: RegistrarConfig) -> anyhow::Result<ParsedConf
     let ca_certificate = X509::from_pem(&unparsed_ca_cert)?;
 
     if ca_certificate.subject_key_id().is_none() {
-        return Err(anyhow!(
-            "RegAgt EE Certificate missing critical attribute SubjectKeyIdentifier"
-        )
-        .into());
+        return Err(anyhow!("Registrar CA certificate has no SubjectKeyIdentifier").into());
     }
 
     let unparsed_ca_key = std::fs::read(config.ca_key.relative())?;

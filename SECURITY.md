@@ -140,8 +140,9 @@ which it uses to verify IDevIDs. `open-brski test-certs` writes a vendor CA key 
 
 #### Registrar → MASA (TLS 1.3, mutual)
 
-- The registrar trusts only `masa_ca_certificate`. The MASA accepts exactly one client
-  certificate, `registrar_ee_certificate`, byte for byte and within its validity.
+- The registrar trusts only `masa_ca_certificate`. The MASA accepts only the client
+  certificates in `registrar_ee_certificate` and `registrar_ee_certificates`, byte for byte and
+  within their validity.
 - Which MASA (`crates/registrar/src/masa_url.rs`): the id-pe-masa-url extension of the PVR's
   IDevID (RFC 8995 sections 2.3.2 and 2.8), read only after the IDevID chained to
   `idevid_ca_certificate`; without the extension, or with `masa_url_override`, `masa_url`.
