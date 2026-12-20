@@ -13,7 +13,7 @@ use reqwest::{
 };
 
 #[tracing::instrument(
-    skip(client, parsed_config),
+    skip(client, parsed_config, per),
     target = "RegistrarAgent",
     name = "send_per_to_registrar"
 )]
@@ -67,7 +67,7 @@ pub async fn send_per_to_registrar(
         )));
     }
 
-    let response_data = response.bytes().await?.to_vec();
+    let response_data = common::util::read_body(response).await?;
 
     event!(
         tracing::Level::INFO,

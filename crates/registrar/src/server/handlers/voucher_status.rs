@@ -14,7 +14,7 @@ use tracing::{event, Level};
 use crate::server::server::ServerState;
 
 // We don't trust client's to supply just any base64 encoded data, so we parse it.
-#[tracing::instrument(target = "Registrar", skip(state, headers))]
+#[tracing::instrument(target = "Registrar", skip(state, headers, bytes))]
 pub async fn handle_voucher_status(
     State(state): State<ServerState>,
     headers: HeaderMap,

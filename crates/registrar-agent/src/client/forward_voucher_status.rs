@@ -8,7 +8,7 @@ use crate::{parsed_config::ParsedConfig, PledgeCtx};
 use reqwest::{header::CONTENT_TYPE, Client};
 
 #[tracing::instrument(
-    skip(client, parsed_config),
+    skip(client, parsed_config, voucher_status),
     target = "RegistrarAgent",
     name = "send_voucher_status_to_registrar"
 )]

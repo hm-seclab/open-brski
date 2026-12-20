@@ -84,7 +84,7 @@ impl PledgeCommunicator for HTTPCommunicator {
             ctx.pledge_info.supported_voucher_type.as_content_type(),
         )?;
 
-        let response_data = response.bytes().await?;
+        let response_data = common::util::read_body(response).await?;
 
         std::result::Result::Ok(response_data.to_vec())
     }
@@ -129,7 +129,7 @@ impl PledgeCommunicator for HTTPCommunicator {
             ctx.pledge_info.supported_token_type.as_content_type(),
         )?;
 
-        let response_data = response.bytes().await?;
+        let response_data = common::util::read_body(response).await?;
 
         std::result::Result::Ok(response_data.to_vec())
     }
@@ -178,7 +178,7 @@ impl PledgeCommunicator for HTTPCommunicator {
             ctx.pledge_info.supported_token_type.as_content_type(),
         )?;
 
-        let response_data = response.bytes().await?;
+        let response_data = common::util::read_body(response).await?;
 
         std::result::Result::Ok(response_data.to_vec())
     }
@@ -260,7 +260,7 @@ impl PledgeCommunicator for HTTPCommunicator {
             ));
         }
 
-        let response_body = response.bytes().await?;
+        let response_body = common::util::read_body(response).await?;
 
         std::result::Result::Ok(response_body.to_vec())
     }
@@ -289,9 +289,10 @@ impl PledgeCommunicator for HTTPCommunicator {
 
         not_found_or(&response, "data interchange format (/dif)")?;
 
-        let response_body = response.text().await?;
+        let response_body = String::from_utf8(common::util::read_body(response).await?)
+            .map_err(|_| ServerError::BadResponse("Response is no text".to_string()))?;
 
-        std::result::Result::Ok(response_body.to_string())
+        std::result::Result::Ok(response_body)
     }
 
     #[tracing::instrument(skip(self, pledge, format))]
@@ -319,7 +320,7 @@ impl PledgeCommunicator for HTTPCommunicator {
 
         not_found_or(&response, "pledge info (/pi)")?;
 
-        let response_body = response.bytes().await?;
+        let response_body = common::util::read_body(response).await?;
 
         std::result::Result::Ok(response_body.to_vec())
     }

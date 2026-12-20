@@ -111,9 +111,11 @@ impl ServerError {
 
 impl IntoResponse for ServerError {
     fn into_response(self) -> Response {
-        event!(tracing::Level::ERROR, error = %self);
+        // Errors quote what peers sent. Escaped, so a line break in it starts no log line of
+        // its own.
+        event!(tracing::Level::ERROR, error = %self.to_string().escape_debug());
         if let Some(e) = self.source() {
-            info!("Caused by: {}", e);
+            info!("Caused by: {}", e.to_string().escape_debug());
         }
 
         let mut body = self.public_message();

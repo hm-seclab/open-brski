@@ -214,7 +214,7 @@ BRSKI-PRM section 6.1.2 makes DNS-SD over mDNS the minimum discovery of pledges:
 - The registrar-agent browses `_brski-pledge._tcp.local` when `autodiscover = true` (default
   `false`). With `bootstrap_serials` set, it takes only pledges with these serial numbers and
   stops as soon as it has all of them; with an empty list it takes every pledge it finds. The
-  browse ends after `autodiscover_timeout_ms` (default 3000, 100 to 60000) or at
+  browse ends after `autodiscover_timeout_ms` (default 3000, 100 to 10000) or at
   `autodiscover_max_pledges` pledges (default 16, 1 to 1024). The pledge URL is
   `http://<address>:<port>` from the answer, IPv4 preferred; IPv6 link-local addresses are
   skipped.

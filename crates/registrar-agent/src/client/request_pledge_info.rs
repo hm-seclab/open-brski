@@ -82,7 +82,7 @@ fn data_interchange_format(
             JSON => Ok(DataInterchangeFormat::JSON),
             CBOR => Ok(DataInterchangeFormat::CBOR),
             _ => Err(ServerError::BadResponse(format!(
-                "Invalid Data Interchange Format: {dif}"
+                "Invalid Data Interchange Format: {dif:?}"
             ))),
         },
         Err(ServerError::NotFound(_)) => {

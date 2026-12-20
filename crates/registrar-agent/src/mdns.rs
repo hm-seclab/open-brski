@@ -41,8 +41,10 @@ pub async fn discover_on_port(
     max: usize,
     mdns_port: u16,
 ) -> Result<Vec<DiscoveredPledge>> {
-    let daemon = ServiceDaemon::new_with_port(mdns_port).context("Cannot start mDNS querier")?;
+    let daemon =
+        Browse(ServiceDaemon::new_with_port(mdns_port).context("Cannot start mDNS querier")?);
     let events = daemon
+        .0
         .browse(SERVICE_TYPE)
         .context("Cannot browse for pledges")?;
     let deadline = tokio::time::Instant::now() + timeout;
@@ -84,9 +86,18 @@ pub async fn discover_on_port(
         }
     }
 
-    let _ = daemon.stop_browse(SERVICE_TYPE);
-    let _ = daemon.shutdown();
     Ok(found.into_values().take(max).collect())
+}
+
+/// Stops the daemon's thread and closes its sockets on every way out of a browse, also when
+/// the request that started it is cancelled.
+struct Browse(ServiceDaemon);
+
+impl Drop for Browse {
+    fn drop(&mut self) {
+        let _ = self.0.stop_browse(SERVICE_TYPE);
+        let _ = self.0.shutdown();
+    }
 }
 
 /// Turns a resolved DNS-SD service into a pledge, or `None` if it is not one we want.
@@ -107,7 +118,8 @@ fn pledge_from_service(
 /// The product-serial-number from `<serial>._brski-pledge._tcp.local.`, unescaped.
 fn serial_from_fullname(fullname: &str) -> Option<String> {
     let instance_len = fullname.len().checked_sub(SERVICE_TYPE.len() + 1)?;
-    let (instance, service) = fullname.split_at(instance_len);
+    // Names come from the network and may hold any UTF-8: the cut may fall inside a character.
+    let (instance, service) = fullname.split_at_checked(instance_len)?;
     // DNS names compare case-insensitively.
     if !service
         .strip_prefix('.')?
@@ -167,6 +179,9 @@ mod tests {
     #[test]
     fn rejects_other_services_and_bad_names() {
         assert_eq!(serial_from_fullname("x._http._tcp.local."), None);
+        // The cut before the service type falls inside a multi-byte character.
+        let inside_a_character = format!("\u{e9}{}", "a".repeat(SERVICE_TYPE.len()));
+        assert_eq!(serial_from_fullname(&inside_a_character), None);
         assert_eq!(serial_from_fullname("_brski-pledge._tcp.local."), None);
         assert_eq!(serial_from_fullname("._brski-pledge._tcp.local."), None);
         // An unescaped dot: the instance would be "a", not "a.b".

@@ -65,11 +65,10 @@ pub async fn get_voucher_from_masa(
         }
     }
 
-    let response_data = response.bytes().await?;
+    let response_data = common::util::read_body(response).await?;
     event!(Level::INFO, "Received issued voucher response data");
     event!(Level::INFO, "Parsing response data as raw signed voucher");
-    let raw_signed_voucher_artifact: RawSigned<VoucherArtifact> =
-        RawSigned::from(response_data.to_vec().to_vec());
+    let raw_signed_voucher_artifact: RawSigned<VoucherArtifact> = RawSigned::from(response_data);
 
     Ok(raw_signed_voucher_artifact)
 }
@@ -98,5 +97,5 @@ pub async fn get_audit_log_from_masa(
             response.status()
         )));
     }
-    Ok(response.bytes().await?.to_vec())
+    common::util::read_body(response).await
 }

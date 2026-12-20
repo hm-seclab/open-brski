@@ -55,6 +55,25 @@ pub fn accepted<'a>(headers: &HeaderMap, offers: &[&'a str]) -> Result<&'a str, 
     negotiate(accept.as_deref(), offers).ok_or(ServerError::NotAcceptible)
 }
 
+/// Reads a response body of at most [`MAX_BODY_SIZE`](crate::middleware::MAX_BODY_SIZE)
+/// bytes. The peers are a pledge nobody authenticated yet, or a server that may be
+/// compromised; none of them may fill this process's memory.
+pub async fn read_body(mut response: reqwest::Response) -> Result<Vec<u8>, ServerError> {
+    let max = crate::middleware::MAX_BODY_SIZE;
+    let too_large = || ServerError::BadResponse("Response body is too large".to_string());
+    if response.content_length().is_some_and(|n| n > max as u64) {
+        return Err(too_large());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if body.len() + chunk.len() > max {
+            return Err(too_large());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
 /// A signature that does not verify is 403 (RFC 8995 section 5.6, BRSKI-PRM sections 7.3.1 and
 /// 7.4: "not signed correctly", "signature ... cannot be verified"); other errors stay 400.
 pub fn signature_error(e: SigneableError) -> ServerError {
@@ -74,6 +93,43 @@ mod tests {
 
     const JOSE: &str = "application/jose+json";
     const COSE: &str = "application/cose+cbor";
+
+    #[tokio::test]
+    async fn read_body_stops_at_the_size_limit() {
+        use axum::{routing::get, Router};
+        const MAX: usize = crate::middleware::MAX_BODY_SIZE;
+        let app = Router::new()
+            .route("/fits", get(|| async { vec![0u8; MAX] }))
+            .route("/long", get(|| async { vec![0u8; MAX + 1] }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(crate::tls::serve(listener, app));
+
+        let client = crate::tls::plain_http_client().unwrap();
+        let get = |url: String| {
+            let request = client.get(url);
+            async move { read_body(request.send().await.unwrap()).await }
+        };
+        let fits = get(format!("http://{address}/fits")).await;
+        assert_eq!(fits.unwrap().len(), MAX);
+        let long = get(format!("http://{address}/long")).await;
+        assert!(matches!(long, Err(ServerError::BadResponse(_))));
+
+        // A peer that announces no length and never stops sending.
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let endless = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = endless.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut peer, _) = endless.accept().await.unwrap();
+            let _ = peer.read(&mut [0u8; 1024]).await;
+            let head = "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n";
+            let _ = peer.write_all(head.as_bytes()).await;
+            let chunk = [b"400\r\n".as_slice(), &[0u8; 1024], b"\r\n"].concat();
+            while peer.write_all(&chunk).await.is_ok() {}
+        });
+        let endless = get(format!("http://{address}/")).await;
+        assert!(matches!(endless, Err(ServerError::BadResponse(_))));
+    }
 
     fn headers(accept: &[&str]) -> HeaderMap {
         let mut h = HeaderMap::new();

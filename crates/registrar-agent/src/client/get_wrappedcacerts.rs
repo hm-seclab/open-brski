@@ -72,7 +72,7 @@ pub async fn get_wrappedcacerts_from_registrar(
         }
     }
 
-    let response_data = response.bytes().await?;
+    let response_data = common::util::read_body(response).await?;
 
     event!(
         tracing::Level::INFO,

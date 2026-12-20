@@ -59,8 +59,9 @@ fn default_autodiscover_max_pledges() -> usize {
     16
 }
 
-/// Limits for the discovery options, so a configuration cannot make a browse unbounded.
-const AUTODISCOVER_TIMEOUT_MS: std::ops::RangeInclusive<u64> = 100..=60_000;
+/// Limits for the discovery options, so a configuration cannot make a browse unbounded. The
+/// browse is part of an /init request, which ends after 30 seconds, bootstrapping included.
+const AUTODISCOVER_TIMEOUT_MS: std::ops::RangeInclusive<u64> = 100..=10_000;
 const AUTODISCOVER_MAX_PLEDGES: std::ops::RangeInclusive<usize> = 1..=1024;
 
 impl Default for RegistrarAgentConfig {
@@ -188,7 +189,6 @@ pub struct NullableRegistrarAgentConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub registrar_certificate: Option<RelativePathBuf>,
     #[arg(long)]
-    #[clap(value_parser = parse_relative_path_buf)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub registrar_url: Option<String>,
 }

@@ -88,7 +88,7 @@ pub async fn send_pvr_to_registrar(
         }
     }
 
-    let response_data = response.bytes().await?;
+    let response_data = common::util::read_body(response).await?;
     event!(
         tracing::Level::INFO,
         "Received issued voucher response_data"
