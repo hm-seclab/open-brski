@@ -46,6 +46,7 @@ fn serialize_certpair(name: &str, path: &PathBuf, pair: &(rcgen::Certificate, rc
     let cert = pair.0.pem();
     let key = pair.1.serialize_pem();
 
+    fs::create_dir_all(path).unwrap();
     let cert_path = path.join(format!("{}.cert", name));
 
     let key_path = path.join(format!("{}.key", name));
