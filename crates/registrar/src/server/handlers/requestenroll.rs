@@ -81,13 +81,32 @@ pub async fn handle_requestenroll(
         ));
     }
 
+    // Key policy: ECDSA on P-256, the only algorithm the BRSKI-PRM artifacts here use. A CSR
+    // must not get the domain CA to certify a weak key.
+    let p256 = csr_key
+        .ec_key()
+        .is_ok_and(|key| key.group().curve_name() == Some(openssl::nid::Nid::X9_62_PRIME256V1));
+    if !p256 {
+        return Err(ServerError::Forbidden(
+            "CSR key is not an ECDSA P-256 key".to_string(),
+        ));
+    }
+
     let ca_key = openssl::pkey::PKey::private_key_from_pkcs8(&state.config.ca_key)?;
 
     event!(Level::INFO, "Signing certificate");
     let signed_cert =
         sign_cert::mk_ca_signed_cert(&state.config.ca_certificate, &ca_key, &csr, &serial)?;
 
-    event!(Level::INFO, "Created certificate for pledge");
+    event!(
+        Level::INFO,
+        "Issued LDevID {} to pledge {:?}",
+        signed_cert
+            .serial_number()
+            .to_bn()
+            .and_then(|n| n.to_hex_str().map(|hex| hex.to_string()))?,
+        serial
+    );
     event!(Level::DEBUG, "Signed certificate: {:#?}", signed_cert);
 
     let response = RegistrarEnrollRequestResponse::from_certificate(&signed_cert.to_der()?)?;
@@ -117,10 +136,18 @@ mod tests {
     const SERIAL: &str = "00-D0-E5-F2-00-02";
 
     fn per(certs: &OpensslTestCerts) -> Bytes {
+        per_for_key(certs, &certs.pledge.1)
+    }
+
+    /// A PER of the pledge that asks for a certificate for `csr_key`.
+    fn per_for_key(
+        certs: &OpensslTestCerts,
+        csr_key: &openssl::pkey::PKey<openssl::pkey::Private>,
+    ) -> Bytes {
         let key = &certs.pledge.1;
         let mut csr = X509ReqBuilder::new().unwrap();
-        csr.set_pubkey(key).unwrap();
-        csr.sign(key, MessageDigest::sha256()).unwrap();
+        csr.set_pubkey(csr_key).unwrap();
+        csr.sign(csr_key, MessageDigest::sha256()).unwrap();
         let payload = PledgeEnrollRequest::new(csr.build().into());
         let unsigned: Unsigned<PledgeEnrollRequest> = PledgeEnrollRequestResponse::new(
             payload,
@@ -216,6 +243,20 @@ mod tests {
         assert!(matches!(res, Err(ServerError::NotAcceptible)));
         let res = enroll(&certs, with("application/json", None), per(&certs)).await;
         assert!(matches!(res, Err(ServerError::UnsupportedMediaType)));
+    }
+
+    #[tokio::test]
+    async fn refuses_a_csr_key_that_is_not_p256() {
+        use openssl::{ec, nid::Nid, pkey::PKey, rsa::Rsa};
+        let certs: OpensslTestCerts = example_certs::generate_certs().into();
+        let p384 = ec::EcGroup::from_curve_name(Nid::SECP384R1).unwrap();
+        for key in [
+            PKey::from_ec_key(ec::EcKey::generate(&p384).unwrap()).unwrap(),
+            PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap(),
+        ] {
+            let res = enroll(&certs, headers(), per_for_key(&certs, &key)).await;
+            assert!(matches!(res, Err(ServerError::Forbidden(_))), "{res:?}");
+        }
     }
 
     /// Section 7.4: "403 Forbidden: if the signature of the PER cannot be verified."
