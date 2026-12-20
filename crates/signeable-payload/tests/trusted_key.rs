@@ -109,3 +109,42 @@ fn jws_empty_x5c_is_an_error_not_a_panic() {
         .data();
     assert!(!verify(SignatureType::JWS, data, None));
 }
+
+/// A JWS whose claims come from outside the signature: josekit merges the unprotected header
+/// into the one it returns. BRSKI artifacts carry protected headers only.
+#[test]
+fn jws_with_unprotected_header_or_too_much_is_refused() {
+    let good = sign_as_attacker(SignatureType::JWS);
+    assert!(verify(SignatureType::JWS, good.clone(), None));
+    let parsed: serde_json::Value = serde_json::from_slice(&good).unwrap();
+    let altered = |change: &dyn Fn(&mut serde_json::Value)| {
+        let mut jws = parsed.clone();
+        change(&mut jws);
+        serde_json::to_vec(&jws).unwrap()
+    };
+
+    let unprotected = serde_json::json!({ "kid": "someone else" });
+    let per_signature = altered(&|jws| jws["signatures"][0]["header"] = unprotected.clone());
+    assert!(!verify(SignatureType::JWS, per_signature, None));
+    let shared = altered(&|jws| jws["header"] = unprotected.clone());
+    assert!(!verify(SignatureType::JWS, shared, None));
+
+    let many_signatures = altered(&|jws| {
+        let signature = jws["signatures"][0].clone();
+        jws["signatures"] = vec![signature; 5].into();
+    });
+    assert!(!verify(SignatureType::JWS, many_signatures, None));
+
+    // 17 certificates in x5c, validly signed.
+    let certs = example_certs::generate_certs();
+    let (cert, key) = certs.registrar_agent;
+    let mut header = HeaderSet::new();
+    header.set_algorithm("ES256", true);
+    header.set_x509_certificate_chain(&vec![cert.der().to_vec(); 17], true);
+    let many_certificates = Unsigned::new(PAYLOAD.to_string(), header)
+        .into_signeable_boxed(SignatureType::JWS.get_sv().unwrap())
+        .sign(key.serialize_der(), BasicSigningContext::new())
+        .unwrap()
+        .data();
+    assert!(!verify(SignatureType::JWS, many_certificates, None));
+}

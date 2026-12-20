@@ -102,6 +102,8 @@ impl JoseSignerVerifyer {
         data: impl AsRef<[u8]>,
         ctx: Option<BasicVeryingContext>,
     ) -> Result<(Vec<u8>, JwsHeader), SigneableError> {
+        check_general_json(data.as_ref())?;
+
         let mut jws_context = josekit::jws::JwsContext::new();
 
         jws_context.add_acceptable_critical("created-on");
@@ -178,6 +180,48 @@ impl JoseSignerVerifyer {
 
         Ok((data, header))
     }
+}
+
+/// A voucher carries two signatures, the MASA's and the registrar's.
+const MAX_SIGNATURES: usize = 4;
+
+/// Checks of the outer structure that josekit does not make.
+///
+/// Only protected headers are accepted. BRSKI artifacts carry nothing else, and josekit hands
+/// out the protected and the per-signature unprotected header as one, so that a claim like
+/// kid, typ or x5c could come from outside the signature without the caller seeing it.
+fn check_general_json(data: &[u8]) -> Result<(), JoseError> {
+    let malformed = |reason: &'static str| JoseError::InvalidJwsFormat(anyhow::anyhow!(reason));
+    let jws: serde_json::Value =
+        serde_json::from_slice(data).map_err(|_| malformed("Not a JWS in JSON syntax"))?;
+    if jws.get("header").is_some() {
+        return Err(malformed("Unprotected header"));
+    }
+    let signatures = jws
+        .get("signatures")
+        .and_then(|s| s.as_array())
+        .ok_or_else(|| malformed("Not a JWS in general JSON syntax"))?;
+    if signatures.len() > MAX_SIGNATURES {
+        return Err(malformed("Too many signatures"));
+    }
+    for signature in signatures {
+        if signature.get("header").is_some() {
+            return Err(malformed("Unprotected header"));
+        }
+        let x5c = signature
+            .get("protected")
+            .and_then(|p| p.as_str())
+            .and_then(|p| {
+                let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+                base64::Engine::decode(&engine, p).ok()
+            })
+            .and_then(|p| serde_json::from_slice::<serde_json::Value>(&p).ok())
+            .and_then(|p| p.get("x5c")?.as_array().map(Vec::len));
+        if x5c.is_some_and(|n| n > crate::header::MAX_CERTIFICATES) {
+            return Err(malformed("Too many certificates"));
+        }
+    }
+    Ok(())
 }
 
 impl<T: Serialize + DeserializeOwned> SignerVerifyer<T> for JoseSignerVerifyer {

@@ -4,7 +4,7 @@
 //     verifying_context,
 // };
 use anyhow::anyhow;
-use coset::{CborSerializable, CoseError, TaggedCborSerializable};
+use coset::{iana, CborSerializable, CoseError, TaggedCborSerializable};
 use ring::signature::EcdsaVerificationAlgorithm;
 // use josekit::{jwk::Jwk, jws::*, JoseError};
 use serde::{de::DeserializeOwned, Serialize};
@@ -13,7 +13,7 @@ use x509_cert::der::{Decode, Encode};
 
 use crate::{
     error::CoseErrorWrapper,
-    header::HeaderSet,
+    header::{HeaderSet, MAX_CERTIFICATES},
     signeable::{
         signer_verifyer::{SignerVerifyer, VerifyResult},
         signing_context::SigningContext,
@@ -89,21 +89,38 @@ impl<T: Serialize + DeserializeOwned> SignerVerifyer<T> for CoseSignerVerifyer {
 
         let sign1 = parse_sign1(signed_data)?;
 
-        // RFC 9052 section 3.1: alg belongs in the protected bucket; it is preferred there.
-        let algorithm: &EcdsaVerificationAlgorithm = match sign1
-            .protected
-            .header
-            .alg
-            .clone()
-            .or(sign1.unprotected.alg.clone())
-        {
+        // RFC 9052 section 3.1: alg is authenticated where that is possible, so it is read
+        // from the protected bucket only. What is outside the signature anyone can change.
+        let algorithm: &EcdsaVerificationAlgorithm = match sign1.protected.header.alg.clone() {
             Some(alg) => match_cose_algorithm_to_ring(alg)
                 .ok_or_else(|| verify_err("Unsupported algorithm"))?,
-            None => return Err(verify_err("Algorithm not found")),
+            None => return Err(verify_err("No protected algorithm")),
         };
+        // RFC 9052 section 3.1: a critical header parameter that is not understood fails the
+        // object. Understood are those that into_header_set reads.
+        let understood = |label: &coset::RegisteredLabelWithPrivate<iana::HeaderParameter>| {
+            use iana::HeaderParameter::{Alg, ContentType, Kid, X5Bag, X5Chain};
+            matches!(
+                label,
+                coset::RegisteredLabelWithPrivate::Assigned(
+                    Alg | ContentType | Kid | X5Bag | X5Chain
+                )
+            )
+        };
+        if !sign1.protected.header.crit.iter().all(understood) {
+            return Err(verify_err("Unsupported critical header parameter"));
+        }
 
         let s = sign1.clone();
         let mut header_set: HeaderSet = (s.unprotected, s.protected.header).into();
+        // The certificate headers need no key to fill, and every certificate in them costs
+        // parsing, and in a bag a signature check.
+        let certificates = |certs: Option<Vec<Vec<u8>>>| certs.map_or(0, |certs| certs.len());
+        if certificates(header_set.x509_certificate_chain()) > MAX_CERTIFICATES
+            || certificates(header_set.x509_certificate_bag()) > MAX_CERTIFICATES
+        {
+            return Err(verify_err("Too many certificates"));
+        }
 
         let verifies = |pubkey: &[u8]| {
             sign1
@@ -198,7 +215,9 @@ fn chain_from_bag(signer: usize, bag: &[Vec<u8>]) -> Vec<Vec<u8>> {
         .iter()
         .map(|der| x509_cert::Certificate::from_der(der).ok())
         .collect();
-    let mut used = vec![signer];
+    let mut path = vec![signer];
+    let mut used = vec![false; bag.len()];
+    used[signer] = true;
     let mut current = signer;
     while let Some(cert) = &parsed[current] {
         let tbs = cert.tbs_certificate();
@@ -206,19 +225,20 @@ fn chain_from_bag(signer: usize, bag: &[Vec<u8>]) -> Vec<Vec<u8>> {
             break;
         }
         let next = parsed.iter().enumerate().position(|(i, c)| {
-            !used.contains(&i)
+            !used[i]
                 && c.as_ref()
                     .is_some_and(|c| c.tbs_certificate().subject() == tbs.issuer())
         });
         match next {
             Some(next) => {
-                used.push(next);
+                path.push(next);
+                used[next] = true;
                 current = next;
             }
             None => break,
         }
     }
-    used.into_iter().map(|i| bag[i].clone()).collect()
+    path.into_iter().map(|i| bag[i].clone()).collect()
 }
 
 /// draft-ietf-anima-constrained-voucher-32 section 6.8: before forwarding a COSE voucher to the
@@ -315,7 +335,7 @@ mod tests {
         let certs = example_certs::generate_certs();
         let (cert, key) = certs.pledge;
 
-        header.set_algorithm("ES256", false);
+        header.set_algorithm("ES256", true);
         header.set_x509_certificate_chain(&[cert.der()], false);
 
         let privkey = key.serialize_der();
@@ -376,6 +396,70 @@ mod tests {
         assert!(
             SignerVerifyer::<String>::verify(&CoseSignerVerifyer::new(), &signed, None).is_err()
         );
+    }
+
+    fn signed_with(header: HeaderSet, key: &rcgen::KeyPair) -> Vec<u8> {
+        SignerVerifyer::<String>::sign(
+            &CoseSignerVerifyer::new(),
+            "payload".to_string(),
+            header,
+            &key.serialize_der(),
+            crate::signeable::signing_context::BasicSigningContext::new(),
+        )
+        .unwrap()
+    }
+
+    fn verify(signed: &[u8]) -> Result<VerifyResult<String>, crate::error::SigneableError> {
+        CoseSignerVerifyer::new().verify(signed, None)
+    }
+
+    #[test]
+    fn rejects_unprotected_algorithm_unknown_crit_and_too_many_certificates() {
+        let certs = example_certs::generate_certs();
+        let (cert, key) = &certs.pledge;
+        let header = |alg_protected: bool, certificates: usize, bag: bool| {
+            let mut header = HeaderSet::new();
+            header.set_algorithm("ES256", alg_protected);
+            let certificates = vec![cert.der().to_vec(); certificates];
+            if bag {
+                header.set_x509_certificate_bag(&certificates, false);
+            } else {
+                header.set_x509_certificate_chain(&certificates, false);
+            }
+            header
+        };
+        let good = signed_with(header(true, MAX_CERTIFICATES, false), key);
+        verify(&good).unwrap();
+        verify(&signed_with(header(true, MAX_CERTIFICATES, true), key)).unwrap();
+
+        assert!(verify(&signed_with(header(false, 1, false), key)).is_err());
+        let too_many = MAX_CERTIFICATES + 1;
+        assert!(verify(&signed_with(header(true, too_many, false), key)).is_err());
+        assert!(verify(&signed_with(header(true, too_many, true), key)).is_err());
+
+        // A critical header parameter nobody here knows, signed like the rest.
+        let mut sign1 = coset::CoseSign1::from_tagged_slice(&good).unwrap();
+        let mut protected = sign1.protected.header.clone();
+        protected
+            .crit
+            .push(coset::RegisteredLabelWithPrivate::PrivateUse(-70000));
+        let key = ring::signature::EcdsaKeyPair::from_pkcs8(
+            match_algorithm(crate::algorithm::Algorithm::ES256),
+            &key.serialize_der(),
+            &ring::rand::SystemRandom::new(),
+        )
+        .unwrap();
+        sign1 = coset::CoseSign1Builder::new()
+            .protected(protected)
+            .unprotected(sign1.unprotected)
+            .payload(sign1.payload.unwrap())
+            .create_signature(b"", |pts| {
+                let rng = ring::rand::SystemRandom::new();
+                key.sign(&rng, pts).unwrap().as_ref().to_vec()
+            })
+            .build();
+        let err = verify(&sign1.to_tagged_vec().unwrap()).err().unwrap();
+        assert!(err.to_string().contains("critical"), "{err}");
     }
 
     #[test]

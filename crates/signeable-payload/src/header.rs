@@ -9,6 +9,10 @@ use std::{
     sync::LazyLock,
 };
 
+/// The most certificates a verifier accepts in one certificate header (x5c, x5chain, x5bag).
+/// A BRSKI artifact carries a signer certificate and its chain, an RVR bag also the pledge's.
+pub const MAX_CERTIFICATES: usize = 16;
+
 /// Represent JWS protected and unprotected header claims
 #[derive(Debug, Eq, PartialEq, Clone)]
 pub struct HeaderSet {
