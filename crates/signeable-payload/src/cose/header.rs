@@ -104,18 +104,15 @@ impl From<(coset::Header, coset::Header)> for HeaderSet {
     }
 }
 
+/// Copies the headers this crate understands. The header comes from untrusted input, so values
+/// it can not represent are skipped rather than treated as bugs.
 fn into_header_set(header: coset::Header, header_set: &mut HeaderSet, protection: bool) {
-    if let Some(alg) = header.alg {
-        let matched = match_cose_algorithm(alg);
+    if let Some(matched) = header.alg.and_then(match_cose_algorithm) {
         header_set.set_algorithm(matched.to_string(), protection)
     }
 
-    if let Some(cty) = header.content_type {
-        let matched = match cty {
-            RegisteredLabel::Assigned(_) => unimplemented!(),
-            RegisteredLabel::Text(cty) => cty,
-        };
-        header_set.set_content_type(matched, protection);
+    if let Some(RegisteredLabel::Text(cty)) = header.content_type {
+        header_set.set_content_type(cty, protection);
     }
 
     if let Ok(kid) = String::from_utf8(header.key_id) {
@@ -137,17 +134,18 @@ fn into_header_set(header: coset::Header, header_set: &mut HeaderSet, protection
         .iter()
         .find(|(key, _)| key == &coset::Label::Int(coset::iana::HeaderParameter::X5Chain.to_i64()))
     {
-        if let Value::Array(x5c) = x5c {
-            let mapped: Vec<Vec<u8>> = x5c
+        // A malformed chain is dropped entirely, so verification fails for lack of a chain.
+        let mapped: Option<Vec<Vec<u8>>> = match x5c {
+            Value::Array(x5c) => x5c
                 .iter()
-                .map(|x| {
-                    if let Value::Bytes(x) = x {
-                        x.clone()
-                    } else {
-                        unimplemented!()
-                    }
+                .map(|x| match x {
+                    Value::Bytes(x) => Some(x.clone()),
+                    _ => None,
                 })
-                .collect();
+                .collect(),
+            _ => None,
+        };
+        if let Some(mapped) = mapped {
             header_set.set_x509_certificate_chain(&mapped, protection);
         }
     }

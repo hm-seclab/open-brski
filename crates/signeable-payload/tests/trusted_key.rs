@@ -64,3 +64,35 @@ fn cose_garbage_is_an_error_not_a_panic() {
         None
     ));
 }
+
+#[test]
+fn cose_odd_headers_are_an_error_not_a_panic() {
+    use coset::{iana, CborSerializable, CoseSign1Builder, HeaderBuilder};
+    let protected = HeaderBuilder::new()
+        .algorithm(iana::Algorithm::ES256)
+        .content_format(iana::CoapContentFormat::Cbor)
+        .value(
+            iana::HeaderParameter::X5Chain as i64,
+            ciborium::Value::Array(vec![ciborium::Value::Integer(1.into())]),
+        )
+        .build();
+    let data = CoseSign1Builder::new()
+        .protected(protected)
+        .payload(b"x".to_vec())
+        .signature(vec![0; 64])
+        .build()
+        .to_vec()
+        .unwrap();
+    assert!(!verify(SignatureType::COSE, data, None));
+
+    let unknown_alg = HeaderBuilder::new()
+        .algorithm(iana::Algorithm::EdDSA)
+        .build();
+    let data = CoseSign1Builder::new()
+        .protected(unknown_alg)
+        .payload(b"x".to_vec())
+        .build()
+        .to_vec()
+        .unwrap();
+    assert!(!verify(SignatureType::COSE, data, None));
+}
