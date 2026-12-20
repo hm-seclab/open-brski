@@ -1,7 +1,7 @@
 # Contributing to open-brski
 
 Thanks for helping. In short: **every change starts with an issue and arrives as a pull request**
-that the maintainer reviews (see [GOVERNANCE.md](GOVERNANCE.md)). Security issues are reported
+that a maintainer reviews (see [GOVERNANCE.md](GOVERNANCE.md)). Security issues are reported
 privately, see [SECURITY.md](SECURITY.md).
 
 ## Build and test

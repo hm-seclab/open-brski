@@ -333,7 +333,7 @@ trust again comes only from the chain check against the configured anchor.
   [scorecard.dev](https://scorecard.dev/viewer/?uri=github.com/hm-seclab/open-brski).
 - **Dependabot** opens weekly update pull requests for crates and actions, with a cooldown of 7
   days after a release. Security updates come immediately.
-- **Review.** `main` accepts changes only through pull requests, and the maintainer reviews every
+- **Review.** `main` accepts changes only through pull requests, and a maintainer reviews every
   one (`.github/CODEOWNERS`, [GOVERNANCE.md](GOVERNANCE.md)). Changes to verification code must
   say which key or trust anchor they use and add a test with an artifact that must be rejected
   ([CONTRIBUTING.md](CONTRIBUTING.md)).
