@@ -9,6 +9,7 @@ use super::{raw_signed::RawSigned, signer_verifyer::SignerVerifyer, verifyable::
 pub struct Signed<T> {
     raw: RawSigned<T>,
     header: HeaderSet,
+    content_type: Option<String>,
     _marker: std::marker::PhantomData<T>,
 }
 
@@ -16,9 +17,10 @@ impl<T> Debug for Signed<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "Signed {{ raw of length: {:?}, header: {:?} }}",
+            "Signed {{ raw of length: {:?}, header: {:?}, content_type: {:?} }}",
             self.raw.data().len(),
-            self.header
+            self.header,
+            self.content_type
         )
     }
 }
@@ -45,6 +47,7 @@ impl<T: Clone> Clone for Signed<T> {
         Self {
             raw: self.raw.clone(),
             header: self.header.clone(),
+            content_type: self.content_type.clone(),
             _marker: std::marker::PhantomData,
         }
     }
@@ -55,8 +58,20 @@ impl<T> Signed<T> {
         Self {
             raw: RawSigned::new(data),
             header,
+            content_type: None,
             _marker: std::marker::PhantomData,
         }
+    }
+
+    /// Sets the media type sent as HTTP Content-Type. It is independent of the `cty` header
+    /// parameter, which describes the payload, not the signed object.
+    pub fn with_content_type(mut self, content_type: impl Into<String>) -> Self {
+        self.content_type = Some(content_type.into());
+        self
+    }
+
+    pub fn content_type(&self) -> Option<&str> {
+        self.content_type.as_deref()
     }
 
     pub fn data(&self) -> Vec<u8> {
@@ -88,6 +103,7 @@ impl<T> From<Vec<u8>> for Signed<T> {
         Self {
             raw: RawSigned::new(data),
             header: HeaderSet::new(),
+            content_type: None,
             _marker: std::marker::PhantomData,
         }
     }
@@ -97,8 +113,8 @@ impl<T> From<Vec<u8>> for Signed<T> {
 impl<T> axum::response::IntoResponse for Signed<T> {
     fn into_response(self) -> axum::http::Response<axum::body::Body> {
         let mut res = axum::http::Response::new(self.raw.data().into());
-        // The content type may come from a received header, so an invalid value is dropped.
-        if let Some(content_type) = self.header.content_type().and_then(|c| c.parse().ok()) {
+        // An invalid value is dropped rather than turned into a panic.
+        if let Some(content_type) = self.content_type.and_then(|c| c.parse().ok()) {
             res.headers_mut().insert("content-type", content_type);
         }
         res

@@ -110,7 +110,7 @@ fn agent_signed_created_on(
 ) -> anyhow::Result<chrono::DateTime<chrono::Utc>> {
     use base64::Engine;
     use brski_prm_artifacts::ietf_voucher::agent_signed_data::AgentSignedData;
-    use coset::CborSerializable;
+    use coset::{CborSerializable, TaggedCborSerializable};
 
     let raw = asd.data();
     let data: AgentSignedData = if let Ok(jws) = serde_json::from_slice::<serde_json::Value>(&raw) {
@@ -120,7 +120,10 @@ fn agent_signed_created_on(
         let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload)?;
         serde_json::from_slice(&payload)?
     } else {
-        let sign1 = coset::CoseSign1::from_slice(&raw).map_err(|e| anyhow::anyhow!("{e}"))?;
+        // COSE_Sign1 is sent tagged (18); untagged is accepted as well.
+        let sign1 = coset::CoseSign1::from_tagged_slice(&raw)
+            .or_else(|_| coset::CoseSign1::from_slice(&raw))
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
         let payload = sign1
             .payload
             .ok_or_else(|| anyhow::anyhow!("agent-signed-data has no COSE payload"))?;

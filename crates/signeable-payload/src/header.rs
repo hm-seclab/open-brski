@@ -114,7 +114,34 @@ impl HeaderSet {
 
     /// Return values for a X.509 certificate chain header claim (x5c).
     pub fn x509_certificate_chain(&self) -> Option<Vec<Vec<u8>>> {
-        match self.claim("x5c") {
+        self.certificates("x5c")
+    }
+
+    /// Set the COSE x5bag header parameter (RFC 9360 section 2): an unordered bag of
+    /// certificates, which may contain certificates unrelated to the signer. JWS has no such
+    /// header parameter, so only COSE artifacts use it.
+    pub fn set_x509_certificate_bag(&mut self, values: &[impl AsRef<[u8]>], protection: bool) {
+        let key = "x5bag";
+        let vec = values
+            .iter()
+            .map(|v| Value::String(BASE64_STANDARD.encode(v)))
+            .collect();
+        if protection {
+            self.unprotected.remove(key);
+            self.protected.insert(key.to_string(), Value::Array(vec));
+        } else {
+            self.protected.remove(key);
+            self.unprotected.insert(key.to_string(), Value::Array(vec));
+        }
+    }
+
+    /// Return the certificates of the COSE x5bag header parameter.
+    pub fn x509_certificate_bag(&self) -> Option<Vec<Vec<u8>>> {
+        self.certificates("x5bag")
+    }
+
+    fn certificates(&self, key: &str) -> Option<Vec<Vec<u8>>> {
+        match self.claim(key) {
             Some(Value::Array(vals)) => {
                 let mut vec = Vec::with_capacity(vals.len());
                 for val in vals {

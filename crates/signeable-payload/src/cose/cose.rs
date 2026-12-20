@@ -4,7 +4,7 @@
 //     verifying_context,
 // };
 use anyhow::anyhow;
-use coset::{CborSerializable, CoseError};
+use coset::{CborSerializable, CoseError, TaggedCborSerializable};
 use ring::signature::EcdsaVerificationAlgorithm;
 // use josekit::{jwk::Jwk, jws::*, JoseError};
 use serde::{de::DeserializeOwned, Serialize};
@@ -22,7 +22,10 @@ use crate::{
     signer_verifyer::{MultipleSignerVerifyer, SignatureAdder},
 };
 
-use super::alg::{match_algorithm, match_cose_algorithm_to_ring};
+use super::{
+    alg::{match_algorithm, match_cose_algorithm_to_ring},
+    header::{X5BAG, X5CHAIN},
+};
 
 #[derive(Debug, Clone, Default)]
 pub struct CoseSignerVerifyer {}
@@ -68,8 +71,9 @@ impl<T: Serialize + DeserializeOwned> SignerVerifyer<T> for CoseSignerVerifyer {
             })
             .build();
 
+        // Tagged as in all examples of draft-ietf-anima-constrained-voucher-32 (18 = COSE_Sign1).
         let sign1_data = sign1
-            .to_vec()
+            .to_tagged_vec()
             .map_err(|_e| CoseErrorWrapper(CoseError::EncodeFailed))?;
 
         Ok(sign1_data)
@@ -81,17 +85,17 @@ impl<T: Serialize + DeserializeOwned> SignerVerifyer<T> for CoseSignerVerifyer {
         ctx: Option<crate::signeable::verifying_context::BasicVeryingContext>,
     ) -> Result<crate::signeable::signer_verifyer::VerifyResult<T>, crate::error::SigneableError>
     {
-        let verify_err = |msg: &str| crate::error::SigneableError::VerifyingError(msg.to_string());
-
         let aad = b"";
 
-        let sign1 = coset::CoseSign1::from_slice(signed_data).map_err(CoseErrorWrapper)?;
+        let sign1 = parse_sign1(signed_data)?;
 
-        let algorithm: &EcdsaVerificationAlgorithm = match sign1.unprotected.alg.clone().or(sign1
+        // RFC 9052 section 3.1: alg belongs in the protected bucket; it is preferred there.
+        let algorithm: &EcdsaVerificationAlgorithm = match sign1
             .protected
             .header
             .alg
-            .clone())
+            .clone()
+            .or(sign1.unprotected.alg.clone())
         {
             Some(alg) => match_cose_algorithm_to_ring(alg)
                 .ok_or_else(|| verify_err("Unsupported algorithm"))?,
@@ -99,42 +103,45 @@ impl<T: Serialize + DeserializeOwned> SignerVerifyer<T> for CoseSignerVerifyer {
         };
 
         let s = sign1.clone();
-        let header_set: HeaderSet = (s.unprotected, s.protected.header).into();
+        let mut header_set: HeaderSet = (s.unprotected, s.protected.header).into();
 
-        // A key from the caller's trust store always wins over the x5c header, which is
-        // attacker-controlled. Without one, the caller must validate the returned x5c chain.
-        let spki_der = match ctx.and_then(|ctx| ctx.get_public_key()) {
-            Some(key) => key,
-            None => {
-                let x5c = header_set
-                    .x509_certificate_chain()
-                    .ok_or_else(|| verify_err("No key given and no x5c header present"))?;
-                let chain_end = x5c.first().ok_or_else(|| verify_err("Empty x5c header"))?;
-                let cert = x509_cert::Certificate::from_der(chain_end)
-                    .map_err(|_| verify_err("Can not parse x5c certificate"))?;
-                cert.tbs_certificate()
-                    .subject_public_key_info()
-                    .to_der()
-                    .map_err(|_| verify_err("Can not encode public key"))?
-            }
+        let verifies = |pubkey: &[u8]| {
+            sign1
+                .verify_signature(aad, |sig, pts| {
+                    ring::signature::UnparsedPublicKey::new(algorithm, pubkey).verify(pts, sig)
+                })
+                .is_ok()
         };
-        let spki = x509_cert::spki::SubjectPublicKeyInfoOwned::from_der(&spki_der)
-            .map_err(|_| verify_err("Can not parse public key"))?;
-        let pubkey = spki
-            .subject_public_key
-            .as_bytes()
-            .ok_or_else(|| verify_err("Malformed public key"))?;
 
-        let result: Result<(), ring::error::Unspecified> =
-            sign1.verify_signature(aad, |sig, pts| {
-                let public_key_rn = ring::signature::UnparsedPublicKey::new(algorithm, pubkey);
-
-                public_key_rn.verify(pts, sig)?;
-                Ok(())
-            });
-
-        if let Err(e) = result {
-            return Err(verify_err(&e.to_string()));
+        // A key from the caller's trust store always wins over the certificate headers, which are
+        // attacker-controlled. Without one, the caller must validate the returned x5c chain.
+        if let Some(key) = ctx.and_then(|ctx| ctx.get_public_key()) {
+            if !verifies(&public_key_from_spki(&key)?) {
+                return Err(verify_err("Signature does not verify"));
+            }
+        } else if let Some(x5c) = header_set.x509_certificate_chain() {
+            // RFC 9360: x5chain starts with the end-entity certificate.
+            let chain_end = x5c
+                .first()
+                .ok_or_else(|| verify_err("Empty x5chain header"))?;
+            if !verifies(&public_key_from_cert(chain_end)?) {
+                return Err(verify_err("Signature does not verify"));
+            }
+        } else if let Some(bag) = header_set.x509_certificate_bag() {
+            // RFC 9360: x5bag is unordered and may hold unrelated certificates (cBRSKI puts the
+            // pledge's chain next to the registrar's into the RVR bag). The signer is the
+            // certificate whose key verifies the signature; the chain from it is returned as x5c,
+            // in the bucket the bag came in, so callers validate it like an x5chain.
+            let signer = bag
+                .iter()
+                .position(|cert| public_key_from_cert(cert).is_ok_and(|key| verifies(&key)))
+                .ok_or_else(|| verify_err("No certificate in x5bag verifies the signature"))?;
+            let protected = header_set.claims_set(true).contains_key("x5bag");
+            header_set.set_x509_certificate_chain(&chain_from_bag(signer, &bag), protected);
+        } else {
+            return Err(verify_err(
+                "No key given and no x5chain or x5bag header present",
+            ));
         }
 
         let payload = sign1.payload.ok_or_else(|| verify_err("Missing payload"))?;
@@ -146,6 +153,85 @@ impl<T: Serialize + DeserializeOwned> SignerVerifyer<T> for CoseSignerVerifyer {
             headers: header_set,
         })
     }
+}
+
+/// COSE_Sign1 with or without tag 18 (RFC 9052 section 2). Untagged input is accepted because
+/// the media type already says what the object is.
+fn parse_sign1(data: &[u8]) -> Result<coset::CoseSign1, crate::error::SigneableError> {
+    let sign1 = if data.first() == Some(&0xd2) {
+        coset::CoseSign1::from_tagged_slice(data)
+    } else {
+        coset::CoseSign1::from_slice(data)
+    };
+    Ok(sign1.map_err(CoseErrorWrapper)?)
+}
+
+fn verify_err(msg: &str) -> crate::error::SigneableError {
+    crate::error::SigneableError::VerifyingError(msg.to_string())
+}
+
+fn public_key_from_spki(spki_der: &[u8]) -> Result<Vec<u8>, crate::error::SigneableError> {
+    let spki = x509_cert::spki::SubjectPublicKeyInfoOwned::from_der(spki_der)
+        .map_err(|_| verify_err("Can not parse public key"))?;
+    spki.subject_public_key
+        .as_bytes()
+        .map(<[u8]>::to_vec)
+        .ok_or_else(|| verify_err("Malformed public key"))
+}
+
+fn public_key_from_cert(der: &[u8]) -> Result<Vec<u8>, crate::error::SigneableError> {
+    let cert = x509_cert::Certificate::from_der(der)
+        .map_err(|_| verify_err("Can not parse certificate"))?;
+    let spki = cert
+        .tbs_certificate()
+        .subject_public_key_info()
+        .to_der()
+        .map_err(|_| verify_err("Can not encode public key"))?;
+    public_key_from_spki(&spki)
+}
+
+/// The candidate path from `bag[signer]` upwards: each next certificate is one whose subject is
+/// the issuer of the previous one. Ends at a self-signed certificate or when the bag has no
+/// issuer. Certificates off the path are left out; trust is still up to the caller.
+fn chain_from_bag(signer: usize, bag: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    let parsed: Vec<Option<x509_cert::Certificate>> = bag
+        .iter()
+        .map(|der| x509_cert::Certificate::from_der(der).ok())
+        .collect();
+    let mut used = vec![signer];
+    let mut current = signer;
+    while let Some(cert) = &parsed[current] {
+        let tbs = cert.tbs_certificate();
+        if tbs.issuer() == tbs.subject() {
+            break;
+        }
+        let next = parsed.iter().enumerate().position(|(i, c)| {
+            !used.contains(&i)
+                && c.as_ref()
+                    .is_some_and(|c| c.tbs_certificate().subject() == tbs.issuer())
+        });
+        match next {
+            Some(next) => {
+                used.push(next);
+                current = next;
+            }
+            None => break,
+        }
+    }
+    used.into_iter().map(|i| bag[i].clone()).collect()
+}
+
+/// draft-ietf-anima-constrained-voucher-32 section 6.8: before forwarding a COSE voucher to the
+/// pledge, the registrar removes x5bag and x5chain from the unprotected header. They are not
+/// covered by the signature, so the voucher stays valid. Returns the tagged COSE_Sign1.
+pub fn strip_unprotected_certificates(
+    signed_data: &[u8],
+) -> Result<Vec<u8>, crate::error::SigneableError> {
+    let mut sign1 = parse_sign1(signed_data)?;
+    sign1.unprotected.rest.retain(
+        |(label, _)| !matches!(label, coset::Label::Int(l) if *l == X5BAG || *l == X5CHAIN),
+    );
+    Ok(sign1.to_tagged_vec().map_err(CoseErrorWrapper)?)
 }
 
 impl SignatureAdder for CoseSignerVerifyer {
@@ -240,5 +326,95 @@ mod tests {
         let result: String = signer.verify(&signed_data, None).unwrap().payload;
 
         assert_eq!(result, "Hello, world!");
+    }
+    /// cBRSKI RVR layout (draft-ietf-anima-constrained-voucher-32 section 9.2.1): alg
+    /// protected, an unordered x5bag unprotected with the signer's chain and unrelated
+    /// certificates. The signer is found by its key and its chain comes back as x5c.
+    #[test]
+    fn x5bag_signer_is_found_and_chain_ordered() {
+        let certs = example_certs::generate_certs();
+        let (registrar, key) = &certs.registrar;
+        let ca = certs.registrar_ca.0.der().to_vec();
+        let pledge = certs.pledge.0.der().to_vec();
+        let mut header = HeaderSet::new();
+        header.set_algorithm("ES256", true);
+        header.set_x509_certificate_bag(
+            &[pledge.clone(), ca.clone(), registrar.der().to_vec()],
+            false,
+        );
+
+        let signed = SignerVerifyer::<String>::sign(
+            &CoseSignerVerifyer::new(),
+            "rvr".to_string(),
+            header,
+            &key.serialize_der(),
+            crate::signeable::signing_context::BasicSigningContext::new(),
+        )
+        .unwrap();
+        assert_eq!(signed[0], 0xd2, "tagged COSE_Sign1");
+
+        let verified: VerifyResult<String> =
+            CoseSignerVerifyer::new().verify(&signed, None).unwrap();
+        assert_eq!(verified.payload, "rvr");
+        assert_eq!(
+            verified.headers.x509_certificate_chain(),
+            Some(vec![registrar.der().to_vec(), ca])
+        );
+
+        // Red check: without the signer in the bag nothing verifies.
+        let mut header = HeaderSet::new();
+        header.set_algorithm("ES256", true);
+        header.set_x509_certificate_bag(&[pledge], false);
+        let signed = SignerVerifyer::<String>::sign(
+            &CoseSignerVerifyer::new(),
+            "rvr".to_string(),
+            header,
+            &key.serialize_der(),
+            crate::signeable::signing_context::BasicSigningContext::new(),
+        )
+        .unwrap();
+        assert!(
+            SignerVerifyer::<String>::verify(&CoseSignerVerifyer::new(), &signed, None).is_err()
+        );
+    }
+
+    #[test]
+    fn stripping_unprotected_certificates_keeps_the_signature() {
+        let certs = example_certs::generate_certs();
+        let (masa, key) = &certs.vendor;
+        let mut header = HeaderSet::new();
+        header.set_algorithm("ES256", true);
+        header.set_x509_certificate_bag(&[masa.der().to_vec()], false);
+        let signed = SignerVerifyer::<String>::sign(
+            &CoseSignerVerifyer::new(),
+            "voucher".to_string(),
+            header,
+            &key.serialize_der(),
+            crate::signeable::signing_context::BasicSigningContext::new(),
+        )
+        .unwrap();
+
+        let stripped = strip_unprotected_certificates(&signed).unwrap();
+        assert!(stripped.len() < signed.len());
+        let sign1 = coset::CoseSign1::from_tagged_slice(&stripped).unwrap();
+        assert!(sign1.unprotected.rest.is_empty());
+
+        // Still valid with the MASA key the pledge stores, but no longer self-describing.
+        let spki = x509_cert::Certificate::from_der(masa.der())
+            .unwrap()
+            .tbs_certificate()
+            .subject_public_key_info()
+            .to_der()
+            .unwrap();
+        let ctx = crate::signeable::verifying_context::BasicVeryingContext {
+            pub_key: Some(spki),
+        };
+        let verified: VerifyResult<String> = CoseSignerVerifyer::new()
+            .verify(&stripped, Some(ctx))
+            .unwrap();
+        assert_eq!(verified.payload, "voucher");
+        assert!(
+            SignerVerifyer::<String>::verify(&CoseSignerVerifyer::new(), &stripped, None).is_err()
+        );
     }
 }
