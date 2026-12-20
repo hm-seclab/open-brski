@@ -1,0 +1,7 @@
+{
+  "alg": "ES256",
+  "x5c": [
+    "base64encodedvalue==",
+    "base64encodedvalue=="
+  ]
+}

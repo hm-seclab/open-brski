@@ -1,5 +1,7 @@
 mod requestauditlog;
 mod requestvoucher;
+#[cfg(test)]
+mod spec_vectors;
 use axum::{routing::post, Router};
 
 use super::server::ServerState;

@@ -1,0 +1,15 @@
+{
+  "ietf-voucher-request:voucher": {
+    "created-on": "2025-01-04T02:37:39.235Z",
+    "nonce": "eDs++/FuDHGUnRxN3E14CQ==",
+    "serial-number": "vendor-pledge4711",
+    "idevid-issuer": "base64encodedvalue==",
+    "prior-signed-voucher-request": "base64encodedvalue==",
+    "assertion": "agent-proximity",
+    "agent-sign-cert": [
+      "base64encodedvalue==",
+      "base64encodedvalue==",
+      "..."
+    ]
+  }
+}

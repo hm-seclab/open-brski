@@ -1,0 +1,11 @@
+{
+  "alg": "ES256",
+  "x5c": [
+    "base64encodedvalue==",
+    "base64encodedvalue=="
+  ],
+  "crit": [
+    "created-on"
+  ],
+  "created-on": "2025-01-13T00:00:02.000Z"
+}

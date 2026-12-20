@@ -1,6 +1,8 @@
 mod enrollstatus;
 mod requestenroll;
 mod requestvoucher;
+#[cfg(test)]
+mod spec_vectors;
 mod voucher_status;
 mod wrappedcacerts;
 use axum::{

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "status": false,
+  "reason": "TLS certificate could not be verified.",
+  "reason-context": {
+    "pos-details": "connect-error"
+  }
+}
