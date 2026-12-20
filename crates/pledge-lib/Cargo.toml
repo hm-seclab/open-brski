@@ -18,3 +18,6 @@ sha2.workspace = true
 tracing.workspace = true
 anyhow.workspace = true
 signeable-payload.workspace = true
+[dev-dependencies]
+example-certs.workspace = true
+rcgen = { version = "0.13.1", features = ["crypto"] }

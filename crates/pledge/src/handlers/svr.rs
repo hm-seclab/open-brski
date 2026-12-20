@@ -49,11 +49,12 @@ pub async fn handle_svr(
         .to_str()
         .map_err(|_| ServerError::BadRequest)?;
 
-    // Verification needs to be taking place later
-
+    let config = state.read().await.config.clone();
     let args: TransformSvrArgs = TransformSvrArgs {
         token_type: token_type.clone(),
         raw_issued_voucher: bytes.to_vec(),
+        vendor_trust_anchor: config.vendor_ca_certificate.into(),
+        serial_number: config.config.idev_id,
     };
 
     let voucher: VoucherArtifact = pledge_lib::svr::transform_svr(args)?;
@@ -64,7 +65,7 @@ pub async fn handle_svr(
         .pinned_domain_cert
         .ok_or(ServerError::BadRequest)?;
 
-    // Install the trust anchor, whatever that means...
+    // Only a voucher from our manufacturer's MASA gets here, so its pinned cert is the domain.
     state.write().await.trust_anchor = Some(trust_anchor);
 
     let pledge_idevid_cert = state.read().await.config.idevid_certificate.clone();

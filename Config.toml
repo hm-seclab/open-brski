@@ -25,4 +25,5 @@ bootstrap_serials = ["00-D0-E5-F2-00-02"]
 [pledge]
 idevid_certificate = "reference_keys/pledge/pledge.cert"
 idevid_privkey = "reference_keys/pledge/pledge.key"
+vendor_ca_certificate = "reference_keys/masa/certificate-authority/vendor-ca.cert"
 idev_id = "00-D0-E5-F2-00-02"

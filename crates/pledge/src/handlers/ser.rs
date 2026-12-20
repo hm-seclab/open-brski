@@ -61,7 +61,19 @@ pub async fn handle_ser(
     let idevid_sign_cert = state.read().await.config.idevid_certificate.clone();
     let idevid_sign_key = state.read().await.config.idevid_privkey.clone();
 
+    let domain_trust_anchor = state
+        .read()
+        .await
+        .trust_anchor
+        .clone()
+        .ok_or(ServerError::Forbidden(
+            "No voucher accepted yet, so no domain to enroll in".to_string(),
+        ))?;
+    let serial_number = state.read().await.config.config.idev_id.clone();
+
     let args: TransformSerArgs = TransformSerArgs {
+        domain_trust_anchor,
+        serial_number,
         requested_token_type: requested_token_type.clone(),
         raw_ldevid_cert: body_bytes.to_vec(),
         enroll_status: enroll_status.clone(),

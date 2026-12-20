@@ -10,6 +10,8 @@ pub struct PledgeConfig {
     pub idev_id: String,
     pub idevid_certificate: RelativePathBuf,
     pub idevid_privkey: RelativePathBuf,
+    /// The manufacturer CA, the pledge's trust anchor for vouchers.
+    pub vendor_ca_certificate: RelativePathBuf,
 }
 
 impl Validate for PledgeConfig {
@@ -28,6 +30,10 @@ impl Validate for PledgeConfig {
         if !self.idevid_privkey.relative().exists() {
             return Err(anyhow!("idevid_privkey does not exist".to_owned()));
         }
+
+        if !self.vendor_ca_certificate.relative().exists() {
+            return Err(anyhow!("vendor_ca_certificate does not exist".to_owned()));
+        }
         Ok(())
     }
 }
@@ -42,6 +48,9 @@ impl Default for PledgeConfig {
             ),
             idevid_privkey: RelativePathBuf::from(
                 "/etc/open-brski/conf/registrar-agent/idevid_privkey.key",
+            ),
+            vendor_ca_certificate: RelativePathBuf::from(
+                "/etc/open-brski/conf/pledge/vendor-ca.cert",
             ),
         }
     }

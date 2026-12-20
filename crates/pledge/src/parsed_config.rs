@@ -16,6 +16,7 @@ pub(crate) struct ParsedConfig {
     pub(crate) config: PledgeConfig,
     pub(crate) idevid_certificate: X509,
     pub(crate) idevid_privkey: Vec<u8>,
+    pub(crate) vendor_ca_certificate: X509,
     pub(crate) pledge_info: PledgeInfo,
 }
 
@@ -36,10 +37,14 @@ pub(crate) fn parse_config(config: PledgeConfig) -> anyhow::Result<ParsedConfig,
 
     let unparsed_idevid_cert = std::fs::read(config.idevid_certificate.relative())?;
     let idevid_cert = X509::from_pem(&unparsed_idevid_cert)?;
+
+    let unparsed_vendor_ca = std::fs::read(config.vendor_ca_certificate.relative())?;
+    let vendor_ca_certificate = X509::from_pem(&unparsed_vendor_ca)?;
     Ok(ParsedConfig {
         config,
         idevid_certificate: idevid_cert,
         idevid_privkey: ee_key,
+        vendor_ca_certificate,
         pledge_info: get_pledge_info(),
     })
 }

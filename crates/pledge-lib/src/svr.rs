@@ -6,9 +6,16 @@ use brski_prm_artifacts::{
 use signeable_payload::{BasicSigningContext, RawSigned, Signed, Unsigned};
 use tracing::{event, Level};
 
+use crate::trust;
+
 pub struct TransformSvrArgs {
     pub raw_issued_voucher: Vec<u8>,
     pub token_type: VoucherTokenType,
+    /// The manufacturer's CA, installed on the pledge at production. Only vouchers signed by a
+    /// MASA certificate from this CA are accepted.
+    pub vendor_trust_anchor: X509,
+    /// The pledge's own serial number; the voucher must name it.
+    pub serial_number: String,
 }
 
 pub fn transform_svr(args: TransformSvrArgs) -> anyhow::Result<(VoucherArtifact)> {
@@ -26,6 +33,21 @@ pub fn transform_svr(args: TransformSvrArgs) -> anyhow::Result<(VoucherArtifact)
 
     let voucher = decoded.payload().clone();
 
+    let chain = decoded
+        .headers()
+        .x509_certificate_chain()
+        .ok_or_else(|| anyhow::anyhow!("Voucher carries no x5c certificate chain"))?;
+    let anchor = trust::parse(&args.vendor_trust_anchor)?;
+    trust::verify_chain(&anchor, &chain)?;
+
+    anyhow::ensure!(
+        voucher.details.serial_number == args.serial_number,
+        "Voucher is for a different pledge"
+    );
+    anyhow::ensure!(
+        voucher.details.pinned_domain_cert.is_some(),
+        "Voucher has no pinned-domain-cert"
+    );
     Ok(voucher)
 }
 
