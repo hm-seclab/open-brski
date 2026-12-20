@@ -23,11 +23,11 @@ serde_json.workspace = true
 signeable-payload = { workspace = true, features = ["jws", "cose"] }
 x509-cert.workspace = true
 openssl.workspace = true
+base64.workspace = true
 [dev-dependencies]
 example-certs = { workspace = true, features = ["openssl"] }
 # Round trip of the Enroll-Response into the pledge's parser.
 pledge-lib.workspace = true
-base64.workspace = true
 
 [lints]
 workspace = true

@@ -100,6 +100,42 @@ mod tests {
     }
 
     #[test]
+    fn it_parses_registrar_agent_list_and_masa_options() {
+        figment::Jail::expect_with(|jail| {
+            jail.create_file(
+                "Config.toml",
+                r#"
+                [registrar]
+                reg_agt_ee_cert = "agents/a.cert"
+                reg_agt_ee_certs = ["agents/b.cert", "agents/c.cert"]
+                masa_url_override = true
+                masa_allowed_hosts = ["masa.example.com", "masa2.example.com:8443"]
+            "#,
+            )?;
+
+            let config = get_config().unwrap();
+            let r = &config.registrar;
+            let dir = jail.directory();
+            // The single value keeps working; the list comes on top, relative to the file.
+            assert_eq!(r.reg_agt_ee_cert.relative(), dir.join("agents/a.cert"));
+            let list: Vec<_> = r.reg_agt_ee_certs.iter().map(|c| c.relative()).collect();
+            assert_eq!(list, [dir.join("agents/b.cert"), dir.join("agents/c.cert")]);
+            assert!(r.masa_url_override);
+            assert_eq!(
+                r.masa_allowed_hosts,
+                ["masa.example.com", "masa2.example.com:8443"]
+            );
+
+            jail.create_file("Config.toml", "[registrar]\nport = \"8080\"\n")?;
+            let r = get_config().unwrap().registrar;
+            assert!(r.reg_agt_ee_certs.is_empty());
+            assert!(!r.masa_url_override);
+            assert!(r.masa_allowed_hosts.is_empty());
+            Ok(())
+        })
+    }
+
+    #[test]
     fn it_validates_the_discovery_options() {
         figment::Jail::expect_with(|jail| {
             jail.create_file("cert.pem", "")?;

@@ -17,11 +17,22 @@ pub struct RegistrarConfig {
     pub ca_key: RelativePathBuf,
     pub registrar_certificate: RelativePathBuf,
     pub registrar_key: RelativePathBuf,
+    /// Registrar-agent EE certificate: the registrar accepts it as TLS client and verifies
+    /// agent-signed-data with it (BRSKI-PRM sections 6.3 and 7.3).
     pub reg_agt_ee_cert: RelativePathBuf,
+    /// Further registrar-agent EE certificates, accepted like `reg_agt_ee_cert`. All of them
+    /// must be issued by `ca_certificate` and carry distinct SubjectKeyIdentifiers.
+    pub reg_agt_ee_certs: Vec<RelativePathBuf>,
     /// Trust anchor for pledge IDevIDs: the manufacturer CA that issues them.
     pub idevid_ca_certificate: RelativePathBuf,
-    /// HTTPS URL of the MASA.
+    /// HTTPS URL of the MASA. Used for pledges whose IDevID carries no MASA URI extension
+    /// (RFC 8995 section 2.8), or for all pledges with `masa_url_override`.
     pub masa_url: String,
+    /// Use `masa_url` even if the IDevID names a MASA (RFC 8995 section 5.4 override).
+    pub masa_url_override: bool,
+    /// Further MASA hosts ("host" or "host:port", port 443 if omitted) the registrar may contact
+    /// when an IDevID names them. The host of `masa_url` is always allowed.
+    pub masa_allowed_hosts: Vec<String>,
     /// Trust anchor for the MASA's TLS certificate.
     pub masa_ca_certificate: RelativePathBuf,
 }
@@ -34,6 +45,7 @@ impl Default for RegistrarConfig {
             reg_agt_ee_cert: RelativePathBuf::from(
                 "/etc/open-brski/conf/registrar-agent/ee_certificate.cert",
             ),
+            reg_agt_ee_certs: Vec::new(),
             ca_certificate: RelativePathBuf::from(
                 "/etc/open-brski/conf/registrar/certificate-authority/registrar-ca.cert",
             ),
@@ -50,6 +62,8 @@ impl Default for RegistrarConfig {
                 "/etc/open-brski/conf/registrar/idevid-ca.cert",
             ),
             masa_url: "https://localhost:3000".to_owned(),
+            masa_url_override: false,
+            masa_allowed_hosts: Vec::new(),
             masa_ca_certificate: RelativePathBuf::from(
                 "/etc/open-brski/conf/registrar/masa-ca.cert",
             ),
@@ -81,6 +95,12 @@ impl Validate for RegistrarConfig {
 
         if !self.reg_agt_ee_cert.relative().exists() {
             return Err(anyhow!("registrar: reg_agt_ee_cert does not exist"));
+        }
+
+        if self.reg_agt_ee_certs.iter().any(|c| !c.relative().exists()) {
+            return Err(anyhow!(
+                "registrar: an entry of reg_agt_ee_certs does not exist"
+            ));
         }
 
         if !self.masa_ca_certificate.relative().exists() {

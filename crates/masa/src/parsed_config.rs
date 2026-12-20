@@ -41,7 +41,7 @@ pub(crate) fn parse_config(config: MasaConfig) -> anyhow::Result<ParsedConfig, A
         &config.masa_key.relative(),
     )?;
     let registrar = X509::from_pem(&std::fs::read(config.registrar_ee_certificate.relative())?)?;
-    let tls_server = common::tls::server_config(&identity, registrar.to_der()?.into())?;
+    let tls_server = common::tls::server_config(&identity, vec![registrar.to_der()?.into()])?;
 
     Ok(ParsedConfig {
         tls_server: Some(tls_server),

@@ -4,22 +4,19 @@ use reqwest::header::CONTENT_TYPE;
 use signeable_payload::signeable::{raw_signed::RawSigned, signed::Signed};
 use tracing::{event, Level};
 
-use crate::parsed_config::ParsedConfig;
+use crate::masa_url::MasaUrl;
 
 use reqwest::{header::ACCEPT, Client};
 
-#[tracing::instrument(target = "Registrar", skip(parsed_config, rvr, client))]
+#[tracing::instrument(target = "Registrar", skip(rvr, client))]
 pub async fn get_voucher_from_masa(
-    parsed_config: &ParsedConfig,
+    masa_url: &MasaUrl,
     rvr: Signed<VoucherRequest>,
     client: &Client,
 ) -> Result<RawSigned<VoucherArtifact>, ServerError> {
     event!(Level::DEBUG, "PVR to be sent: {:#?}", rvr);
 
-    let requestvoucher_masa_url = format!(
-        "{}/.well-known/brski/requestvoucher",
-        parsed_config.config.masa_url
-    );
+    let requestvoucher_masa_url = format!("{}/.well-known/brski/requestvoucher", masa_url.base());
 
     // from the RVR we signed, we can get the requested content type for for the voucher from the MASA
     let rvr_content_type = rvr
@@ -78,17 +75,14 @@ pub async fn get_voucher_from_masa(
 
 /// RFC 8995 section 5.8: posts the signed RVR, as sent for the voucher, to the MASA's
 /// requestauditlog endpoint and returns the JSON audit-log.
-#[tracing::instrument(target = "Registrar", skip(parsed_config, signed_rvr, client))]
+#[tracing::instrument(target = "Registrar", skip(signed_rvr, client))]
 pub async fn get_audit_log_from_masa(
-    parsed_config: &ParsedConfig,
+    masa_url: &MasaUrl,
     signed_rvr: Vec<u8>,
     rvr_content_type: &str,
     client: &Client,
 ) -> Result<Vec<u8>, ServerError> {
-    let url = format!(
-        "{}/.well-known/brski/requestauditlog",
-        parsed_config.config.masa_url
-    );
+    let url = format!("{}/.well-known/brski/requestauditlog", masa_url.base());
     event!(Level::INFO, "Requesting audit-log from MASA at {:?}", url);
     let response = client
         .post(url)

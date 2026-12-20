@@ -2,6 +2,9 @@ use std::{fs, path::PathBuf};
 
 mod masa_cert;
 mod pledge_cert;
+pub use pledge_cert::{generate_idevid_cert, ia5_string_der, MASA_URL_OID};
+pub use registrar_agent_cert::generate_regagt_cert;
+pub use registrar_cert::generate_owner_cert;
 mod registrar_agent_cert;
 mod registrar_cert;
 
@@ -106,7 +109,8 @@ pub fn generate_certs() -> TestCerts {
     );
     let (idevid_cert, idevid_key) = pledge_cert::generate_idevid_cert(
         "00-D0-E5-F2-00-02",
-        "localhost:3000",
+        // RFC 8995 section 2.3.2: authority only, https and /.well-known/brski are implied.
+        Some("localhost:3000"),
         &vendor_ca_cert,
         &vendor_ca_keypair,
     );

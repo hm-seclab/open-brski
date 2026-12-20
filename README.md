@@ -105,8 +105,11 @@ ca_key = "reference_keys/registrar/certificate-authority/registrar-ca.key"
 registrar_certificate = "reference_keys/registrar/signing-authority/registrar.cert"
 registrar_key = "reference_keys/registrar/signing-authority/registrar.key"
 reg_agt_ee_cert = "reference_keys/registrar-agent/registrar-agent.cert"
+# reg_agt_ee_certs = ["agent-2.cert", "agent-3.cert"] # further registrar-agents, see below
 idevid_ca_certificate = "reference_keys/masa/certificate-authority/vendor-ca.cert"
-masa_url = "https://localhost:3000"
+masa_url = "https://localhost:3000" # fallback if the IDevID names no MASA
+# masa_url_override = false # true: always masa_url, ignore the IDevID
+# masa_allowed_hosts = ["masa.example.com"] # MASA hosts an IDevID may name besides masa_url
 masa_ca_certificate = "reference_keys/masa/certificate-authority/vendor-ca.cert"
 
 [registrar_agent]
@@ -126,6 +129,26 @@ vendor_ca_certificate = "reference_keys/masa/certificate-authority/vendor-ca.cer
 idev_id = "00-D0-E5-F2-00-02"
 mdns_advertise = true # as 00-D0-E5-F2-00-02._brski-pledge._tcp.local
 ```
+
+#### Registrar: MASA and registrar-agents
+
+The registrar takes the MASA from the pledge's IDevID, from the MASA URI extension
+id-pe-masa-url (RFC 8995 sections 2.3.2 and 2.8). A value without slash is the authority
+(`host[:port]`), with `https://` and `/.well-known/brski` implied; a full URI must be `https`,
+without userinfo, query or fragment, and its path empty or `/.well-known/brski`. `masa_url` is the
+fallback for IDevIDs without the extension; `masa_url_override = true` uses it for every pledge
+(the override RFC 8995 section 5.4 allows). The registrar contacts only the host and port of
+`masa_url` and those in `masa_allowed_hosts` (`host` means port 443), follows no redirects, and
+the MASA's TLS certificate must chain to `masa_ca_certificate` and match the host name. An IDevID
+naming any other MASA is refused with 403. The example IDevID names `localhost:3000`.
+
+Several registrar-agents may work for one registrar (BRSKI-PRM section 6.3): `reg_agt_ee_cert` and
+every certificate in `reg_agt_ee_certs` are accepted as TLS clients, and the agent-signed-data in
+a PVR must be signed by one of them and name it by its `kid`, the SubjectKeyIdentifier in
+standard base64 (BRSKI-PRM sections 7.1.1.1.2 and 7.3). All must be issued by `ca_certificate`
+and have distinct SubjectKeyIdentifiers. The RVR's `agent-sign-cert` carries the agent that
+signed. A PVR may show the pledge any registrar certificate of the domain (issued by
+`ca_certificate`, with id-kp-cmcRA), not only this registrar's own (BRSKI-PRM section 7.3).
 
 Ports default to 3000 (MASA), 3001 (registrar), 3002 (pledge) and 3003 (registrar-agent). Every
 service listens on `127.0.0.1` unless its section sets `bind_address`. The pledge's
@@ -182,8 +205,8 @@ unless `SMOKE_REQUIRE_MDNS=1` is set; `cargo test -p registrar-agent --test mdns
 
 | Connection | Protection |
 |---|---|
-| Registrar-agent → registrar | TLS 1.3, mutual: the agent trusts only `registrar_ca_certificate`; the registrar accepts only the certificate in `reg_agt_ee_cert` |
-| Registrar → MASA | TLS 1.3, mutual: the registrar trusts only `masa_ca_certificate`; the MASA accepts only `registrar_ee_certificate` |
+| Registrar-agent → registrar | TLS 1.3, mutual: the agent trusts only `registrar_ca_certificate`; the registrar accepts only the certificates in `reg_agt_ee_cert` and `reg_agt_ee_certs` |
+| Registrar → MASA | TLS 1.3, mutual: the registrar trusts only `masa_ca_certificate` and connects only to allowed MASA hosts; the MASA accepts only `registrar_ee_certificate` |
 | Registrar-agent → pledge | plain HTTP, as in BRSKI-PRM: every artifact is signed and checked as below |
 | Operator → registrar-agent (`/init`) | plain HTTP on loopback |
 
@@ -198,9 +221,10 @@ only accepted if it chains to a trust anchor from the receiver's configuration:
 | Receiver | Artifact | Must chain to |
 |---|---|---|
 | Registrar | Pledge voucher request, enroll request | `idevid_ca_certificate` (manufacturer CA) |
-| Registrar | agent-signed-data | `reg_agt_ee_cert`, itself issued by the registrar CA |
+| Registrar | agent-signed-data | the configured agent certificate its `kid` names, itself issued by the registrar CA |
+| Registrar | Proximity registrar certificate in the PVR | `ca_certificate` (registrar CA), with id-kp-cmcRA |
 | MASA | Pledge voucher request inside the RVR | `ca_certificate` (vendor CA) |
-| MASA | Registrar voucher request | signed by the proximity certificate the pledge signed; the MASA pins the domain CA on top of that chain |
+| MASA | Registrar voucher request | signed by a registrar (id-kp-cmcRA) of the domain whose CA issued the proximity certificate the pledge signed; the MASA pins that CA |
 | Pledge | Voucher (MASA signature) | `vendor_ca_certificate` |
 | Pledge | Voucher (registrar signature, JWS) | the voucher's pinned-domain-cert, signed by the registrar certificate from the PVR trigger |
 | Pledge | LDevID, CA certificates | the voucher's pinned-domain-cert |
@@ -213,11 +237,13 @@ CA and with the serial number from the verified IDevID.
 
 - COSE vouchers carry no registrar signature: BRSKI-PRM specifies the countersigned voucher only
   for JWS. A COSE pledge therefore has no proof that the registrar holds the pinned domain's key.
-- Peers are pinned by configuration (one registrar-agent per registrar, one registrar per MASA).
-  There is no enrollment of further agents and no sales integration on the MASA.
+- Peers are pinned by configuration (a list of registrar-agents per registrar, one registrar per
+  MASA). There is no enrollment of further agents and no sales integration on the MASA.
+- A JWS pledge checks the registrar countersignature with the certificate from its trigger, so
+  a voucher a second registrar of the domain obtained for it is refused by the pledge; COSE
+  vouchers carry no countersignature.
 - Revocation checks are not supported; vouchers that demand them are refused. Validity periods
   are only checked by servers and by pledges built with the `clock` feature.
-- The MASA URI is taken from the configuration, not from the IDevID.
 - Pledge discovery browses the service type and resolves the instances it finds; mdns-sd offers
   no query for a single instance name, so a pledge that answers only queries naming its serial
   number (BRSKI-PRM section 12.4) is not found. The pledge in turn always answers browses.

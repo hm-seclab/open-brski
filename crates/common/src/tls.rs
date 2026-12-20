@@ -1,8 +1,9 @@
 //! TLS between registrar-agent, registrar and MASA (RFC 8995 section 5, BRSKI-PRM section 6).
 //!
 //! TLS 1.3 only. Servers require a client certificate: the registrar accepts only the configured
-//! registrar-agent certificate, the MASA only the configured registrar certificate. Clients trust
-//! only the CA given in their configuration, never the system's root store.
+//! registrar-agent certificates, the MASA only the configured registrar certificate. Clients trust
+//! only the CA given in their configuration, never the system's root store, and follow no
+//! redirects.
 
 use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};
 
@@ -57,12 +58,12 @@ pub fn certificates_from_pem_file(path: &Path) -> Result<Vec<CertificateDer<'sta
     Ok(certs)
 }
 
-/// Accepts exactly one client certificate, compared byte for byte, within its validity period.
-/// BRSKI pins these peers by configuration; a CA would also admit every other certificate it
-/// issued.
+/// Accepts only the configured client certificates, compared byte for byte, within their
+/// validity period. BRSKI pins these peers by configuration; a CA would also admit every other
+/// certificate it issued.
 #[derive(Debug)]
 struct PinnedClientCert {
-    cert: CertificateDer<'static>,
+    certs: Vec<CertificateDer<'static>>,
     provider: Arc<CryptoProvider>,
 }
 
@@ -77,7 +78,7 @@ impl ClientCertVerifier for PinnedClientCert {
         _intermediates: &[CertificateDer<'_>],
         now: UnixTime,
     ) -> Result<ClientCertVerified, rustls::Error> {
-        if end_entity.as_ref() != self.cert.as_ref() {
+        if !self.certs.iter().any(|c| c.as_ref() == end_entity.as_ref()) {
             return Err(rustls::Error::InvalidCertificate(
                 CertificateError::ApplicationVerificationFailure,
             ));
@@ -132,14 +133,17 @@ impl ClientCertVerifier for PinnedClientCert {
     }
 }
 
-/// TLS 1.3 server that requires `client` as the peer's certificate.
+/// TLS 1.3 server that requires one of `clients` as the peer's certificate.
 pub fn server_config(
     identity: &Identity,
-    client: CertificateDer<'static>,
+    clients: Vec<CertificateDer<'static>>,
 ) -> Result<Arc<rustls::ServerConfig>> {
+    if clients.is_empty() {
+        return Err(anyhow!("No client certificate to accept"));
+    }
     let provider = provider();
     let verifier = Arc::new(PinnedClientCert {
-        cert: client,
+        certs: clients,
         provider: provider.clone(),
     });
     let (chain, key) = identity.clone_parts();
@@ -151,7 +155,8 @@ pub fn server_config(
 }
 
 /// HTTPS client that trusts only `roots` and authenticates with `identity`. Plain HTTP stays
-/// possible for the pledge, which BRSKI-PRM reaches without TLS.
+/// possible for the pledge, which BRSKI-PRM reaches without TLS. Redirects are not followed:
+/// the registrar checks the MASA host before it connects, and a redirect would bypass that.
 pub fn http_client(
     roots: &[CertificateDer<'static>],
     identity: &Identity,
@@ -167,6 +172,7 @@ pub fn http_client(
         .with_client_auth_cert(chain, key)?;
     Ok(reqwest::Client::builder()
         .tls_backend_preconfigured(config)
+        .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
         .build()?)
@@ -209,7 +215,7 @@ mod tests {
 
     fn verifier(pinned: CertificateDer<'static>) -> PinnedClientCert {
         PinnedClientCert {
-            cert: pinned,
+            certs: vec![pinned],
             provider: provider(),
         }
     }
@@ -233,6 +239,27 @@ mod tests {
         assert!(v
             .verify_client_cert(&der(&other.registrar_agent), &[], now())
             .is_err());
+    }
+
+    #[test]
+    fn accepts_each_of_several_pinned_client_certificates() {
+        let c = example_certs::generate_certs();
+        let other = example_certs::generate_certs();
+        let v = PinnedClientCert {
+            certs: vec![der(&c.registrar_agent), der(&other.registrar_agent)],
+            provider: provider(),
+        };
+        for pinned in [&c.registrar_agent, &other.registrar_agent] {
+            assert!(v.verify_client_cert(&der(pinned), &[], now()).is_ok());
+        }
+        assert!(v
+            .verify_client_cert(&der(&c.registrar), &[], now())
+            .is_err());
+        let identity = Identity {
+            chain: vec![der(&c.registrar)],
+            key: PrivateKeyDer::try_from(c.registrar.1.serialize_der()).unwrap(),
+        };
+        assert!(server_config(&identity, Vec::new()).is_err());
     }
 
     #[test]

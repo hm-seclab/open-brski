@@ -170,30 +170,38 @@ pub(crate) fn check_rvr(
         Some(_) => {}
     }
 
-    // 3. Proximity: the registrar that signed the RVR is the one the pledge was shown.
+    // 3. The domain to pin: the top of the registrar's chain, which must have issued it
+    //    (BRSKI-PRM section 7.6: the pledge validates the registrar certificate with it).
+    let signer = rvr_chain
+        .first()
+        .ok_or_else(|| forbidden("RVR carries an empty certificate chain"))?;
+    let domain_ca = openssl::x509::X509::from_der(rvr_chain.last().unwrap_or(signer))?;
+    let registrar = verify_chain(std::slice::from_ref(&domain_ca), rvr_chain)
+        .map_err(|_| forbidden("Registrar certificate chain does not verify"))?;
+
+    // 4. RFC 8995 section 5.5.4: only a registrar may ask for a voucher.
+    if !has_extended_key_usage(&registrar, ID_KP_CMC_RA)? {
+        return Err(forbidden("RVR signer is not a registrar (no id-kp-cmcRA)"));
+    }
+
+    // 5. Proximity (BRSKI-PRM section 7.3.1): the pledge was shown "an EE certificate that is
+    //    signed by the same domain owner as the EE certificate/credentials used to sign the
+    //    RVR", so another registrar of the domain or a renewed certificate is fine. It must
+    //    chain to the domain CA pinned above, and be a registrar certificate too. With a chain
+    //    of only the registrar certificate, that certificate is pinned and must be the one shown.
     let proximity = pvr
         .details
         .agent_provided_proximity_registrar_cert
         .as_ref()
         .ok_or_else(|| forbidden("PVR has no agent-provided-proximity-registrar-cert"))?;
-    let signer = rvr_chain
-        .first()
-        .ok_or_else(|| forbidden("RVR carries an empty certificate chain"))?;
-    if proximity.to_der()? != *signer {
+    let mut proximity_chain = vec![proximity.to_der()?];
+    proximity_chain.extend(rvr_chain.iter().skip(1).cloned());
+    let proximity = verify_chain(std::slice::from_ref(&domain_ca), &proximity_chain)
+        .map_err(|_| forbidden("The pledge was shown a registrar of another domain"))?;
+    if !has_extended_key_usage(&proximity, ID_KP_CMC_RA)? {
         return Err(forbidden(
-            "RVR signer is not the registrar the pledge was shown",
+            "The pledge was shown a certificate that is no registrar's",
         ));
-    }
-
-    // 4. The domain to pin: the top of the registrar's chain, which must have issued it
-    //    (BRSKI-PRM section 7.6: the pledge validates the registrar certificate with it).
-    let domain_ca = openssl::x509::X509::from_der(rvr_chain.last().unwrap_or(signer))?;
-    let registrar = verify_chain(std::slice::from_ref(&domain_ca), rvr_chain)
-        .map_err(|_| forbidden("Registrar certificate chain does not verify"))?;
-
-    // 5. RFC 8995 section 5.5.4: only a registrar may ask for a voucher.
-    if !has_extended_key_usage(&registrar, ID_KP_CMC_RA)? {
-        return Err(forbidden("RVR signer is not a registrar (no id-kp-cmcRA)"));
     }
 
     // 6. Agent proximity (BRSKI-PRM section 7.3.1): the agent-signed-data in the PVR is signed
@@ -416,6 +424,85 @@ mod tests {
         let s = setup();
         let r = rvr(&s, signed_pvr(&s, &s.certs.pledge));
         assert!(check(&s, &r, &s.attacker.registrar.0).is_err());
+    }
+
+    /// A second registrar certificate of the same domain as `s.certs.registrar`, and its CA.
+    fn second_registrar() -> (OpensslTestCerts, X509) {
+        let raw = example_certs::generate_certs();
+        let (cert, _key) = example_certs::generate_owner_cert(
+            "registrar-2.example.com",
+            &raw.registrar_ca.0,
+            &raw.registrar_ca.1,
+        );
+        let second = X509::from_der(cert.der()).unwrap();
+        (raw.into(), second)
+    }
+
+    fn setup_from(certs: OpensslTestCerts) -> Setup {
+        let mut s = setup();
+        s.config.ca_certificate = certs.vendor_ca.0.clone();
+        s.certs = certs;
+        s
+    }
+
+    #[test]
+    fn accepts_another_registrar_of_the_same_domain() {
+        // BRSKI-PRM section 7.3.1: the pledge was shown registrar 2 (or a renewed certificate),
+        // registrar 1 of the same domain signs the RVR.
+        let (certs, registrar2) = second_registrar();
+        let s = setup_from(certs);
+        let pvr = signed_pvr_with(
+            &s.certs.pledge,
+            &registrar2,
+            &s.certs.registrar_agent.1,
+            SERIAL,
+        );
+        let (_, pinned) = check(&s, &rvr(&s, pvr), &s.certs.registrar.0).unwrap();
+        assert_eq!(
+            pinned.to_der().unwrap(),
+            s.certs.registrar_ca.0.to_der().unwrap()
+        );
+    }
+
+    #[test]
+    fn rejects_shown_non_registrar_of_the_same_domain() {
+        // Shown to the pledge: the agent certificate, same domain but without id-kp-cmcRA.
+        let s = setup();
+        let pvr = signed_pvr_with(
+            &s.certs.pledge,
+            &s.certs.registrar_agent.0,
+            &s.certs.registrar_agent.1,
+            SERIAL,
+        );
+        assert!(matches!(
+            check(&s, &rvr(&s, pvr), &s.certs.registrar.0),
+            Err(ServerError::Forbidden(_))
+        ));
+    }
+
+    #[test]
+    fn chain_without_ca_still_needs_the_shown_registrar() {
+        // Only the registrar certificate in x5c: it is pinned, so it must be the one shown.
+        let (certs, registrar2) = second_registrar();
+        let s = setup_from(certs);
+        let only = |r: &VoucherRequest| {
+            check_rvr(
+                &s.config,
+                &COSE,
+                r,
+                &[s.certs.registrar.0.to_der().unwrap()],
+            )
+        };
+        let pvr = signed_pvr_with(
+            &s.certs.pledge,
+            &registrar2,
+            &s.certs.registrar_agent.1,
+            SERIAL,
+        );
+        assert!(matches!(
+            only(&rvr(&s, pvr)),
+            Err(ServerError::Forbidden(m)) if m.contains("another domain")
+        ));
     }
 
     #[test]

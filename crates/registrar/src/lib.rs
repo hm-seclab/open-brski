@@ -1,5 +1,6 @@
 mod audit_log;
 mod client;
+mod masa_url;
 mod parsed_config;
 mod server;
 mod sign_cert;

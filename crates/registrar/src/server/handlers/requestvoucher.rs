@@ -24,7 +24,10 @@ use tracing::{event, info, Level};
 use crate::audit_log::check_audit_log;
 use crate::{client, parsed_config::ParsedConfig, server::server::ServerState};
 use brski_prm_artifacts::ietf_voucher::agent_signed_data::AgentSignedData;
-use common::pki::{domain_id, idevid_issuer, public_key_der, subject_serial_number, verify_chain};
+use common::pki::{
+    domain_id, has_extended_key_usage, idevid_issuer, public_key_der, subject_serial_number,
+    verify_chain, ID_KP_CMC_RA,
+};
 use signeable_payload::signeable::verifying_context::BasicVeryingContext;
 
 // We don't trust client's to supply just any base64 encoded data, so we parse it.
@@ -66,7 +69,7 @@ pub async fn handle_requestvoucher(
                 "PVR carries no x5c certificate chain".to_string(),
             ))?;
 
-    check_pvr(
+    let agent = check_pvr(
         &state.config,
         &token_type,
         &pvr_vra,
@@ -78,8 +81,15 @@ pub async fn handle_requestvoucher(
 
     event!(Level::DEBUG, "PVR VoucherRequestArtifact: {:#?}", pvr_vra);
 
+    // RFC 8995 section 2.8: the MASA named in the (now verified) IDevID, within the policy.
+    let idevid = pvr_chain
+        .first()
+        .ok_or_else(|| ServerError::Forbidden("PVR carries no IDevID".to_string()))?;
+    let masa_url = state.config.masa.select(idevid)?;
+    event!(Level::INFO, "Using MASA {masa_url}");
+
     event!(Level::INFO, "Building RVR from PVR");
-    let rvr_vra = build_rvr(&state.config, &pvr_vra, bytes.to_vec(), &pvr_chain)?;
+    let rvr_vra = build_rvr(&state.config, &pvr_vra, bytes.to_vec(), &pvr_chain, &agent)?;
 
     // x5c: our certificate and the domain CA that issued it; the MASA pins that CA.
     let rvr = RegistrarVoucherRequestResponse::new(
@@ -107,7 +117,7 @@ pub async fn handle_requestvoucher(
     let rvr_bytes = signed_rvr.data();
 
     event!(Level::INFO, "Sending raw signed RVR to MASA");
-    let issued_voucher = client::get_voucher_from_masa(&state.config, signed_rvr, &state.client)
+    let issued_voucher = client::get_voucher_from_masa(&masa_url, signed_rvr, &state.client)
         .await
         .map_err(masa_error)?;
 
@@ -115,7 +125,7 @@ pub async fn handle_requestvoucher(
     // This is done right after the voucher, with the same RVR, so a voucher the MASA did not
     // log is never forwarded. A MASA without audit-log only leads to a warning.
     match client::get_audit_log_from_masa(
-        &state.config,
+        &masa_url,
         rvr_bytes,
         requested_token_type.as_content_type(),
         &state.client,
@@ -168,13 +178,15 @@ pub async fn handle_requestvoucher(
     Ok(issued_voucher)
 }
 
-/// The RVR for a checked PVR (BRSKI-PRM section 7.3.4.1). `raw_pvr` is the PVR as received and
-/// `pvr_chain` its x5c chain, the IDevID first.
+/// The RVR for a checked PVR (BRSKI-PRM section 7.3.4.1). `raw_pvr` is the PVR as received,
+/// `pvr_chain` its x5c chain, the IDevID first, and `agent` the registrar-agent that signed its
+/// agent-signed-data, as `check_pvr` found it.
 pub(crate) fn build_rvr(
     config: &ParsedConfig,
     pvr: &VoucherRequest,
     raw_pvr: Vec<u8>,
     pvr_chain: &[Vec<u8>],
+    agent: &openssl::x509::X509,
 ) -> Result<VoucherRequestArtifact, ServerError> {
     let idevid = pvr_chain
         .first()
@@ -187,9 +199,10 @@ pub(crate) fn build_rvr(
     rvr_vra.details.serial_number = pvr.details.serial_number.clone();
     // rfc8366bis section 6.1: MUST be included, taken from the pledge's IDevID.
     rvr_vra.details.idevid_issuer = Some(idevid_issuer(idevid)?);
-    // BRSKI-PRM section 7.3.4.1: the agent's certificate followed by its chain.
+    // BRSKI-PRM section 7.3.4.1: the certificate of the agent that signed the agent-signed-data,
+    // followed by its chain.
     rvr_vra.details.agent_sign_cert = Some(vec![
-        config.reg_agt_ee_cert.clone().into(),
+        agent.clone().into(),
         config.ca_certificate.clone().into(),
     ]);
     // In this implementation, we pin the registrar cert from the PVR
@@ -211,15 +224,25 @@ fn masa_error(e: ServerError) -> ServerError {
     }
 }
 
-/// The registrar's checks on a Pledge Voucher Request (RFC 8995 section 5.5, BRSKI-PRM).
-/// Every key used here comes from the registrar's configuration, never from the PVR itself.
+/// The kid of agent-signed-data from this agent: its SubjectKeyIdentifier in standard base64
+/// (BRSKI-PRM section 7.1.1.1.2).
+fn agent_kid(agent: &openssl::x509::X509Ref) -> Option<String> {
+    use base64::Engine;
+    agent
+        .subject_key_id()
+        .map(|ski| base64::engine::general_purpose::STANDARD.encode(ski.as_slice()))
+}
+
+/// The registrar's checks on a Pledge Voucher Request (RFC 8995 section 5.5, BRSKI-PRM section
+/// 7.3). Every key used here comes from the registrar's configuration, never from the PVR
+/// itself. Returns the certificate of the registrar-agent that signed the agent-signed-data.
 pub(crate) fn check_pvr(
     config: &ParsedConfig,
     token_type: &VoucherTokenType,
     pvr: &VoucherRequest,
     pvr_chain: &[Vec<u8>],
     now: chrono::DateTime<chrono::Utc>,
-) -> Result<(), ServerError> {
+) -> Result<openssl::x509::X509, ServerError> {
     let forbidden = |msg: &str| ServerError::Forbidden(msg.to_string());
 
     // 1. The PVR is signed by an IDevID from the trusted manufacturer.
@@ -231,54 +254,87 @@ pub(crate) fn check_pvr(
         return Err(forbidden("PVR serial-number does not match the IDevID"));
     }
 
-    // 2. The pledge saw this registrar: the proximity cert is our EE certificate.
+    // 2. The pledge saw a registrar of this domain. BRSKI-PRM section 7.3: the proximity cert
+    //    is "a registrar EE certificate signed by the same domain owner as the registrar EE
+    //    certificate used to sign the RVR", which allows several registrars and certificate
+    //    renewal. So it must chain to our domain CA and be a registrar certificate
+    //    (id-kp-cmcRA, RFC 8995 section 5.5.4), not an agent certificate or an LDevID.
     let proximity = pvr
         .details
         .agent_provided_proximity_registrar_cert
         .as_ref()
         .ok_or_else(|| forbidden("PVR has no agent-provided-proximity-registrar-cert"))?;
-    let proximity_der = proximity.to_der()?;
-    if proximity_der != config.registrar_certificate.to_der()? {
+    let proximity = verify_chain(
+        std::slice::from_ref(&config.ca_certificate),
+        &[proximity.to_der()?],
+    )
+    .map_err(|_| forbidden("Proximity registrar certificate is not from this domain"))?;
+    if !has_extended_key_usage(&proximity, ID_KP_CMC_RA)? {
         return Err(forbidden(
-            "Proximity registrar certificate is not this registrar",
+            "Proximity registrar certificate is not a registrar certificate",
         ));
     }
 
-    // 3. The agent-signed-data comes from our registrar-agent and names this pledge.
+    // 3. The agent-signed-data comes from one of our registrar-agents, which its kid names
+    //    (BRSKI-PRM section 7.3), and it names this pledge. The signature is checked with the
+    //    configured certificate's key only; the kid must then name that same certificate.
     let asd_raw = pvr
         .details
         .agent_signed_data
         .clone()
         .ok_or_else(|| forbidden("PVR has no agent-signed-data"))?;
-    let asd_verifier = token_type.signature_type().get_sv::<AgentSignedData>()?;
-    let ctx = BasicVeryingContext {
-        pub_key: Some(public_key_der(&config.reg_agt_ee_cert)?),
+    let mut signed_by = None;
+    for agent in &config.reg_agt_ee_certs {
+        let ctx = BasicVeryingContext {
+            pub_key: Some(public_key_der(agent)?),
+        };
+        let verifier = token_type.signature_type().get_sv::<AgentSignedData>()?;
+        let Ok(asd) = asd_raw
+            .clone()
+            .into_verifyable_boxed(verifier)
+            .verify(Some(ctx))
+        else {
+            continue;
+        };
+        if asd.headers().key_id() != agent_kid(agent).as_deref() {
+            return Err(forbidden(
+                "agent-signed-data kid does not name the registrar-agent that signed it",
+            ));
+        }
+        signed_by = Some((agent, asd));
+        break;
+    }
+    let Some((agent, asd)) = signed_by else {
+        event!(
+            Level::INFO,
+            "agent-signed-data verifies with no configured registrar-agent"
+        );
+        return Err(forbidden(
+            "agent-signed-data is not signed by a known registrar-agent",
+        ));
     };
-    let asd = asd_raw
-        .into_verifyable_boxed(asd_verifier)
-        .verify(Some(ctx))
-        .map_err(|e| {
-            event!(Level::INFO, "agent-signed-data does not verify: {e}");
-            forbidden("agent-signed-data is not signed by the registrar-agent")
-        })?;
     let asd = asd.payload();
     if asd.data.serial_number != pvr.details.serial_number {
         return Err(forbidden("agent-signed-data names a different pledge"));
     }
 
-    // 4. The agent signed it while its certificate was valid, and not in the future.
+    // 4. The agent signed it while its certificate was valid, and not in the future; and the
+    //    certificate is still valid (BRSKI-PRM section 7.3). The TLS peer may be another agent.
     let created_on = openssl::asn1::Asn1Time::from_unix(asd.data.created_on.timestamp())?;
-    let cert = &config.reg_agt_ee_cert;
+    let now_asn1 = openssl::asn1::Asn1Time::from_unix(now.timestamp())?;
     if asd.data.created_on > now + chrono::Duration::minutes(5)
-        || cert.not_before() > created_on
-        || cert.not_after() < created_on
+        || agent.not_before() > created_on
+        || agent.not_after() < created_on
     {
         return Err(forbidden(
             "agent-signed-data created-on is outside the agent certificate validity",
         ));
     }
+    if agent.not_before() > now_asn1 || agent.not_after() < now_asn1 {
+        return Err(forbidden("Registrar-agent certificate is not valid"));
+    }
 
-    Ok(())
+    Ok(agent.clone())
 }
 
 #[cfg(test)]
@@ -295,10 +351,36 @@ mod tests {
         config: ParsedConfig,
         certs: OpensslTestCerts,
         attacker: OpensslTestCerts,
+        /// A second registrar-agent and a second registrar of the same domain.
+        agent2: Pair,
+        registrar2: Pair,
+    }
+
+    /// rcgen is not a dependency of this crate, so its types are not named here.
+    macro_rules! to_openssl {
+        ($pair:expr) => {{
+            let (cert, key) = $pair;
+            let pair: Pair = (
+                openssl::x509::X509::from_der(cert.der()).unwrap(),
+                openssl::pkey::PKey::private_key_from_der(&key.serialize_der()).unwrap(),
+            );
+            pair
+        }};
     }
 
     fn setup() -> Setup {
-        let certs: OpensslTestCerts = example_certs::generate_certs().into();
+        let raw = example_certs::generate_certs();
+        let agent2 = to_openssl!(example_certs::generate_regagt_cert(
+            "registrar-agent-2.example.com",
+            &raw.registrar_ca.0,
+            &raw.registrar_ca.1,
+        ));
+        let registrar2 = to_openssl!(example_certs::generate_owner_cert(
+            "registrar-2.example.com",
+            &raw.registrar_ca.0,
+            &raw.registrar_ca.1,
+        ));
+        let certs: OpensslTestCerts = raw.into();
         let attacker: OpensslTestCerts = example_certs::generate_certs().into();
         let config = ParsedConfig {
             config: Default::default(),
@@ -306,29 +388,55 @@ mod tests {
             ca_key: certs.registrar_ca.1.private_key_to_pkcs8().unwrap(),
             registrar_certificate: certs.registrar.0.clone(),
             registrar_key: certs.registrar.1.private_key_to_pkcs8().unwrap(),
-            reg_agt_ee_cert: certs.registrar_agent.0.clone(),
+            reg_agt_ee_certs: vec![certs.registrar_agent.0.clone()],
             idevid_ca_certificate: certs.vendor_ca.0.clone(),
             tls_server: None,
             masa_client: reqwest::Client::new(),
+            masa: crate::masa_url::MasaPolicy::from_config(&Default::default()).unwrap(),
         };
         Setup {
             config,
             certs,
             attacker,
+            agent2,
+            registrar2,
         }
     }
 
+    type Pair = (
+        openssl::x509::X509,
+        openssl::pkey::PKey<openssl::pkey::Private>,
+    );
+
+    /// agent-signed-data as the registrar-agent signs it: kid = its SKI in standard base64.
     fn asd(
+        agent: &Pair,
+        serial: &str,
+    ) -> signeable_payload::signeable::raw_signed::RawSigned<AgentSignedData> {
+        asd_with(
+            &VoucherTokenType::COSE,
+            &agent.1,
+            agent_kid(&agent.0).as_deref(),
+            serial,
+        )
+    }
+
+    fn asd_with(
+        token_type: &VoucherTokenType,
         key: &openssl::pkey::PKey<openssl::pkey::Private>,
+        kid: Option<&str>,
         serial: &str,
     ) -> signeable_payload::signeable::raw_signed::RawSigned<AgentSignedData> {
         let mut header = HeaderSet::new();
         header.set_algorithm("ES256", true);
+        if let Some(kid) = kid {
+            header.set_key_id(kid, true);
+        }
         Unsigned::new(
             AgentSignedData::new(chrono::Utc::now(), serial.to_string()),
             header,
         )
-        .into_signeable_boxed(VoucherTokenType::COSE.signature_type().get_sv().unwrap())
+        .into_signeable_boxed(token_type.signature_type().get_sv().unwrap())
         .sign(
             key.private_key_to_pkcs8().unwrap(),
             signeable_payload::signeable::signing_context::BasicSigningContext::new(),
@@ -341,7 +449,7 @@ mod tests {
         let mut details = VoucherRequestArtifactDetails::default();
         details.serial_number = SERIAL.to_string();
         details.agent_provided_proximity_registrar_cert = Some(s.certs.registrar.0.clone().into());
-        details.agent_signed_data = Some(asd(&s.certs.registrar_agent.1, SERIAL));
+        details.agent_signed_data = Some(asd(&s.certs.registrar_agent, SERIAL));
         VoucherRequest { details }
     }
 
@@ -349,7 +457,7 @@ mod tests {
         s: &Setup,
         pvr: &VoucherRequest,
         idevid: &openssl::x509::X509,
-    ) -> Result<(), ServerError> {
+    ) -> Result<openssl::x509::X509, ServerError> {
         check_pvr(
             &s.config,
             &VoucherTokenType::COSE,
@@ -377,7 +485,7 @@ mod tests {
         let s = setup();
         let mut p = pvr(&s);
         p.details.serial_number = "other".to_string();
-        p.details.agent_signed_data = Some(asd(&s.certs.registrar_agent.1, "other"));
+        p.details.agent_signed_data = Some(asd(&s.certs.registrar_agent, "other"));
         assert!(check(&s, &p, &s.certs.pledge.0).is_err());
     }
 
@@ -394,7 +502,7 @@ mod tests {
     fn rejects_agent_signed_data_from_other_agent() {
         let s = setup();
         let mut p = pvr(&s);
-        p.details.agent_signed_data = Some(asd(&s.attacker.registrar_agent.1, SERIAL));
+        p.details.agent_signed_data = Some(asd(&s.attacker.registrar_agent, SERIAL));
         assert!(check(&s, &p, &s.certs.pledge.0).is_err());
     }
 
@@ -402,7 +510,7 @@ mod tests {
     fn rejects_agent_signed_data_for_other_pledge() {
         let s = setup();
         let mut p = pvr(&s);
-        p.details.agent_signed_data = Some(asd(&s.certs.registrar_agent.1, "other"));
+        p.details.agent_signed_data = Some(asd(&s.certs.registrar_agent, "other"));
         assert!(check(&s, &p, &s.certs.pledge.0).is_err());
     }
 
@@ -415,6 +523,179 @@ mod tests {
     }
 
     #[test]
+    fn returns_the_agent_that_signed() {
+        let s = setup();
+        let agent = check(&s, &pvr(&s), &s.certs.pledge.0).unwrap();
+        assert_eq!(
+            agent.to_der().unwrap(),
+            s.certs.registrar_agent.0.to_der().unwrap()
+        );
+    }
+
+    fn with_two_agents(s: &mut Setup) {
+        s.config.reg_agt_ee_certs = vec![s.certs.registrar_agent.0.clone(), s.agent2.0.clone()];
+    }
+
+    #[test]
+    fn accepts_each_configured_agent_and_names_it() {
+        let mut s = setup();
+        with_two_agents(&mut s);
+        for agent in [&s.certs.registrar_agent, &s.agent2] {
+            let mut p = pvr(&s);
+            p.details.agent_signed_data = Some(asd(agent, SERIAL));
+            let signer = check(&s, &p, &s.certs.pledge.0).unwrap();
+            assert_eq!(signer.to_der().unwrap(), agent.0.to_der().unwrap());
+            // The RVR names the agent that signed, not the first configured one.
+            let rvr = build_rvr(
+                &s.config,
+                &p,
+                b"pvr".to_vec(),
+                &[s.certs.pledge.0.to_der().unwrap()],
+                &signer,
+            )
+            .unwrap();
+            let sign_cert = rvr.details.agent_sign_cert.unwrap();
+            assert_eq!(sign_cert[0].to_der().unwrap(), agent.0.to_der().unwrap());
+            assert_eq!(
+                sign_cert[1].to_der().unwrap(),
+                s.certs.registrar_ca.0.to_der().unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_agents_in_jws_as_well() {
+        let mut s = setup();
+        with_two_agents(&mut s);
+        let mut p = pvr(&s);
+        p.details.agent_signed_data = Some(asd_with(
+            &VoucherTokenType::JWS,
+            &s.agent2.1,
+            agent_kid(&s.agent2.0).as_deref(),
+            SERIAL,
+        ));
+        let signer = check_pvr(
+            &s.config,
+            &VoucherTokenType::JWS,
+            &p,
+            &[s.certs.pledge.0.to_der().unwrap()],
+            chrono::Utc::now(),
+        )
+        .unwrap();
+        assert_eq!(signer.to_der().unwrap(), s.agent2.0.to_der().unwrap());
+    }
+
+    #[test]
+    fn rejects_unconfigured_agent_of_the_same_domain() {
+        // agent2 is issued by our domain CA but not configured.
+        let s = setup();
+        let mut p = pvr(&s);
+        p.details.agent_signed_data = Some(asd(&s.agent2, SERIAL));
+        assert!(matches!(
+            check(&s, &p, &s.certs.pledge.0),
+            Err(ServerError::Forbidden(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_unknown_missing_or_wrong_kid() {
+        let mut s = setup();
+        with_two_agents(&mut s);
+        let key = &s.certs.registrar_agent.1;
+        for kid in [
+            None,
+            Some("AAAA".to_string()),
+            // The other configured agent's kid: the signature does not match that one.
+            agent_kid(&s.agent2.0),
+            // The right SKI, but base64url instead of standard base64 does not count either.
+            agent_kid(&s.certs.registrar_agent.0)
+                .map(|k| k.replace('+', "-").replace('/', "_") + "x"),
+        ] {
+            let mut p = pvr(&s);
+            p.details.agent_signed_data = Some(asd_with(
+                &VoucherTokenType::COSE,
+                key,
+                kid.as_deref(),
+                SERIAL,
+            ));
+            assert!(
+                matches!(
+                    check(&s, &p, &s.certs.pledge.0),
+                    Err(ServerError::Forbidden(_))
+                ),
+                "{kid:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_agent_whose_certificate_expired() {
+        let s = setup();
+        // The agent certificate is valid for four weeks; the PVR arrives later.
+        let later = chrono::Utc::now() + chrono::Duration::weeks(5);
+        assert!(check_pvr(
+            &s.config,
+            &VoucherTokenType::COSE,
+            &pvr(&s),
+            &[s.certs.pledge.0.to_der().unwrap()],
+            later,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn agent_certificates_must_belong_to_the_domain() {
+        let s = setup();
+        let ca = &s.certs.registrar_ca.0;
+        crate::parsed_config::check_agent_certs(
+            ca,
+            &[s.certs.registrar_agent.0.clone(), s.agent2.0.clone()],
+        )
+        .unwrap();
+        // An agent certificate from another CA is refused at start.
+        assert!(crate::parsed_config::check_agent_certs(
+            ca,
+            &[
+                s.certs.registrar_agent.0.clone(),
+                s.attacker.registrar_agent.0.clone()
+            ],
+        )
+        .is_err());
+        // The same certificate twice: two agents with one kid.
+        assert!(crate::parsed_config::check_agent_certs(
+            ca,
+            &[s.agent2.0.clone(), s.agent2.0.clone()],
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn accepts_other_registrar_of_the_domain_as_proximity_cert() {
+        // BRSKI-PRM section 7.3: several registrars, or a renewed registrar certificate.
+        let s = setup();
+        let mut p = pvr(&s);
+        p.details.agent_provided_proximity_registrar_cert = Some(s.registrar2.0.clone().into());
+        check(&s, &p, &s.certs.pledge.0).unwrap();
+    }
+
+    #[test]
+    fn rejects_non_registrar_certificate_of_the_domain_as_proximity_cert() {
+        // Issued by our domain CA, but without id-kp-cmcRA.
+        let s = setup();
+        let mut p = pvr(&s);
+        p.details.agent_provided_proximity_registrar_cert =
+            Some(s.certs.registrar_agent.0.clone().into());
+        assert!(matches!(
+            check(&s, &p, &s.certs.pledge.0),
+            Err(ServerError::Forbidden(_))
+        ));
+        // The domain CA itself is no registrar either.
+        p.details.agent_provided_proximity_registrar_cert =
+            Some(s.certs.registrar_ca.0.clone().into());
+        assert!(check(&s, &p, &s.certs.pledge.0).is_err());
+    }
+
+    #[test]
     fn rvr_carries_the_idevid_issuer() {
         let s = setup();
         let idevid = s.certs.pledge.0.to_der().unwrap();
@@ -423,6 +704,7 @@ mod tests {
             &pvr(&s),
             b"pvr".to_vec(),
             std::slice::from_ref(&idevid),
+            &s.certs.registrar_agent.0,
         )
         .unwrap();
         let issuer = rvr.details.idevid_issuer.unwrap();
