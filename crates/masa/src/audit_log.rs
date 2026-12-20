@@ -77,6 +77,17 @@ impl AuditLog {
         };
         let mut devices = self.devices.lock().unwrap_or_else(|e| e.into_inner());
         let log = devices.entry(serial.to_string()).or_default();
+        // The same voucher request again gives the same voucher again, not a new event: a
+        // registrar replaying its request must not push other domains out of the log.
+        let same_voucher = |e: &Event| {
+            e.nonce.is_some()
+                && e.nonce == event.nonce
+                && e.domain_id == event.domain_id
+                && e.assertion == event.assertion
+        };
+        if log.events.iter().any(same_voucher) {
+            return;
+        }
         log.events.push_back(event);
         if log.events.len() > MAX_EVENTS_PER_DEVICE {
             log.events.pop_front();
@@ -131,6 +142,26 @@ mod tests {
                 "truncation": {}
             })
         );
+    }
+
+    #[test]
+    fn repeated_voucher_is_one_event() {
+        let log = AuditLog::default();
+        let date = "2026-12-20T10:00:00Z".parse().unwrap();
+        log.record(
+            "SN1",
+            b"victim",
+            Some(b"1"),
+            Assertion::AgentProximity,
+            date,
+        );
+        for _ in 0..MAX_EVENTS_PER_DEVICE + 3 {
+            log.record("SN1", b"dom", Some(b"42"), Assertion::AgentProximity, date);
+        }
+        log.record("SN1", b"dom", Some(b"43"), Assertion::AgentProximity, date);
+        let r = log.response("SN1", b"victim").unwrap();
+        assert_eq!(r.events.len(), 3);
+        assert_eq!(r.truncation.arbitrary, 0);
     }
 
     #[test]

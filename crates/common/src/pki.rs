@@ -20,6 +20,13 @@ fn forbidden(msg: impl Into<String>) -> ServerError {
 /// intermediates, and returns `chain[0]`. An anchor may be an end-entity certificate, which
 /// then pins exactly that certificate.
 pub fn verify_chain(anchors: &[X509], chain: &[Vec<u8>]) -> Result<X509, ServerError> {
+    let mut path = verify_path(anchors, chain)?;
+    Ok(path.swap_remove(0))
+}
+
+/// Like [`verify_chain`], but returns the whole validated path, from `chain[0]` up to the
+/// anchor it ends in. Certificates of `chain` that are not on the path are not in it.
+pub fn verify_path(anchors: &[X509], chain: &[Vec<u8>]) -> Result<Vec<X509>, ServerError> {
     let (ee, intermediates) = chain
         .split_first()
         .ok_or_else(|| forbidden("Empty certificate chain"))?;
@@ -39,14 +46,18 @@ pub fn verify_chain(anchors: &[X509], chain: &[Vec<u8>]) -> Result<X509, ServerE
     }
 
     let mut ctx = X509StoreContext::new()?;
-    let (ok, error) = ctx.init(&store, &ee, &untrusted, |c| {
+    let (ok, error, path) = ctx.init(&store, &ee, &untrusted, |c| {
         let ok = c.verify_cert()?;
-        Ok((ok, c.error().error_string()))
+        let path: Vec<X509> = c
+            .chain()
+            .map(|path| path.iter().map(X509Ref::to_owned).collect())
+            .unwrap_or_default();
+        Ok((ok, c.error().error_string(), path))
     })?;
-    if !ok {
+    if !ok || path.is_empty() {
         return Err(forbidden(format!("Certificate not trusted: {error}")));
     }
-    Ok(ee)
+    Ok(path)
 }
 
 /// The subject's serialNumber attribute, which BRSKI uses to identify a pledge.
@@ -135,11 +146,36 @@ pub fn idevid_issuer_matches(value: &[u8], idevid_der: &[u8]) -> Result<bool, Se
 /// The domainID that identifies a domain in the MASA audit-log (RFC 8995 section 5.8.2): the
 /// pinned-domain-cert's SubjectKeyIdentifier, or the SHA-256 SPKI fingerprint (RFC 7469
 /// section 2.4) when it has none.
+///
+/// A SubjectKeyIdentifier is whatever the issuer of the certificate wrote into it. One that is
+/// not a hash of the certificate's key is not used: a domain could copy another domain's and so
+/// read that domain's audit-log and write entries under its name. Such a certificate gets the
+/// fingerprint instead. Recognized are the SHA-1 or SHA-256 of the key or of the
+/// SubjectPublicKeyInfo, whole or cut to no less than 160 bits (RFC 5280 section 4.2.1.2,
+/// method 1, and RFC 7093, methods 1 and 4, among them).
 pub fn domain_id(pinned_domain_cert: &X509Ref) -> Result<Vec<u8>, ServerError> {
-    if let Some(ski) = pinned_domain_cert.subject_key_id() {
-        return Ok(ski.as_slice().to_vec());
-    }
-    Ok(openssl::sha::sha256(&public_key_der(pinned_domain_cert)?).to_vec())
+    use x509_cert::{der::Decode, spki::SubjectPublicKeyInfoOwned};
+
+    let spki = public_key_der(pinned_domain_cert)?;
+    let fingerprint = openssl::sha::sha256(&spki);
+    let Some(ski) = pinned_domain_cert.subject_key_id() else {
+        return Ok(fingerprint.to_vec());
+    };
+    let ski = ski.as_slice();
+    let key = SubjectPublicKeyInfoOwned::from_der(&spki)
+        .map_err(|_| forbidden("Malformed public key"))?;
+    let key = key
+        .subject_public_key
+        .as_bytes()
+        .ok_or_else(|| forbidden("Malformed public key"))?;
+    let hashes: [&[u8]; 4] = [
+        &openssl::sha::sha1(key),
+        &openssl::sha::sha256(key),
+        &openssl::sha::sha1(&spki),
+        &fingerprint,
+    ];
+    let from_key = ski.len() >= 20 && hashes.iter().any(|hash| hash.starts_with(ski));
+    Ok(if from_key { ski } else { &fingerprint }.to_vec())
 }
 
 #[cfg(test)]
@@ -269,5 +305,47 @@ mod tests {
         );
         let (no_ski, _) = cert("ca", None);
         assert_eq!(domain_id(&no_ski).unwrap().len(), 32);
+    }
+
+    #[test]
+    fn domain_id_ignores_a_ski_that_is_no_hash_of_the_key() {
+        // Another domain's CA with the victim's SubjectKeyIdentifier copied in.
+        let certs = example_certs::generate_certs();
+        let victim = X509::from_der(certs.registrar_ca.0.der()).unwrap();
+        let victim_ski = victim.subject_key_id().unwrap().as_slice().to_vec();
+
+        let mut params = rcgen::CertificateParams::new(vec![]).unwrap();
+        params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        params.key_identifier_method = rcgen::KeyIdMethod::PreSpecified(victim_ski.clone());
+        let key = rcgen::KeyPair::generate().unwrap();
+        let copy = X509::from_der(params.self_signed(&key).unwrap().der()).unwrap();
+        assert_eq!(copy.subject_key_id().unwrap().as_slice(), victim_ski);
+
+        let id = domain_id(&copy).unwrap();
+        assert_ne!(id, domain_id(&victim).unwrap());
+        assert_eq!(
+            id,
+            openssl::sha::sha256(&public_key_der(&copy).unwrap()).to_vec()
+        );
+    }
+
+    #[test]
+    fn verify_path_returns_the_certificates_up_to_the_anchor() {
+        let (root, root_key) = cert("root", None);
+        let (ee, _) = cert("ee", Some((&root, &root_key)));
+        let (stray, _) = cert("stray", None);
+        let chain = [
+            ee.to_der().unwrap(),
+            stray.to_der().unwrap(),
+            root.to_der().unwrap(),
+        ];
+        let path = verify_path(std::slice::from_ref(&root), &chain).unwrap();
+        let der = |c: &X509| c.to_der().unwrap();
+        assert_eq!(
+            path.iter().map(der).collect::<Vec<_>>(),
+            [der(&ee), der(&root)]
+        );
+        let pinned = verify_path(std::slice::from_ref(&ee), &chain[..1]).unwrap();
+        assert_eq!(pinned.len(), 1);
     }
 }

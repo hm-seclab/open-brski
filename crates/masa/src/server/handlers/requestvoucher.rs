@@ -21,7 +21,7 @@ use crate::{parsed_config::ParsedConfig, server::server::ServerState};
 use brski_prm_artifacts::ietf_voucher::{agent_signed_data::AgentSignedData, assertion::Assertion};
 use common::pki::{
     domain_id, has_extended_key_usage, idevid_issuer_matches, public_key_der,
-    subject_serial_number, verify_chain, ID_KP_CMC_RA,
+    subject_serial_number, verify_chain, verify_path, ID_KP_CMC_RA,
 };
 use signeable_payload::signeable::verifying_context::BasicVeryingContext;
 
@@ -157,6 +157,18 @@ pub(crate) fn check_rvr(
     if rvr.details.nonce != pvr.details.nonce {
         return Err(forbidden("RVR nonce differs from the PVR nonce"));
     }
+    // BRSKI-PRM vouchers are nonced, and rfc8366bis bounds the nonce to 8..32 bytes. It goes
+    // into the voucher and the audit-log as it is.
+    if !pvr
+        .details
+        .nonce
+        .as_ref()
+        .is_some_and(|nonce| (8..=32).contains(&nonce.len()))
+    {
+        return Err(ServerError::BadRequestWithReason(
+            "PVR needs a nonce of 8 to 32 bytes".to_string(),
+        ));
+    }
     // rfc8366bis section 6.1: the RVR MUST carry the IDevID's idevid-issuer, and it must be
     // that of the IDevID that signed the PVR.
     let idevid_der = pvr_chain
@@ -175,28 +187,39 @@ pub(crate) fn check_rvr(
     let signer = rvr_chain
         .first()
         .ok_or_else(|| forbidden("RVR carries an empty certificate chain"))?;
-    let domain_ca = openssl::x509::X509::from_der(rvr_chain.last().unwrap_or(signer))?;
-    let registrar = verify_chain(std::slice::from_ref(&domain_ca), rvr_chain)
+    let domain_ca = openssl::x509::X509::from_der(rvr_chain.last().unwrap_or(signer))
+        .map_err(|_| forbidden("Can not parse certificate"))?;
+    let registrar_path = verify_path(std::slice::from_ref(&domain_ca), rvr_chain)
         .map_err(|_| forbidden("Registrar certificate chain does not verify"))?;
+    let registrar = &registrar_path[0];
+    // The registrar's own CAs: the certificates that vouch for it, up to the domain CA. The
+    // domain is whatever the requester says it is, so "chains to the domain CA through some
+    // certificates of the request" proves nothing about a certificate of another domain: the
+    // requester can issue a CA certificate with that domain's name and key under its own root.
+    // The other certificates of the domain must therefore be issued by one of these CAs
+    // directly. With a chain of only the registrar certificate, that certificate is pinned.
+    let domain_cas = if registrar_path.len() > 1 {
+        &registrar_path[1..]
+    } else {
+        &registrar_path[..]
+    };
 
     // 4. RFC 8995 section 5.5.4: only a registrar may ask for a voucher.
-    if !has_extended_key_usage(&registrar, ID_KP_CMC_RA)? {
+    if !has_extended_key_usage(registrar, ID_KP_CMC_RA)? {
         return Err(forbidden("RVR signer is not a registrar (no id-kp-cmcRA)"));
     }
 
     // 5. Proximity (BRSKI-PRM section 7.3.1): the pledge was shown "an EE certificate that is
     //    signed by the same domain owner as the EE certificate/credentials used to sign the
-    //    RVR", so another registrar of the domain or a renewed certificate is fine. It must
-    //    chain to the domain CA pinned above, and be a registrar certificate too. With a chain
+    //    RVR", so another registrar of the domain or a renewed certificate is fine. It must be
+    //    issued by one of the registrar's CAs, and be a registrar certificate too. With a chain
     //    of only the registrar certificate, that certificate is pinned and must be the one shown.
     let proximity = pvr
         .details
         .agent_provided_proximity_registrar_cert
         .as_ref()
         .ok_or_else(|| forbidden("PVR has no agent-provided-proximity-registrar-cert"))?;
-    let mut proximity_chain = vec![proximity.to_der()?];
-    proximity_chain.extend(rvr_chain.iter().skip(1).cloned());
-    let proximity = verify_chain(std::slice::from_ref(&domain_ca), &proximity_chain)
+    let proximity = verify_chain(domain_cas, &[proximity.to_der()?])
         .map_err(|_| forbidden("The pledge was shown a registrar of another domain"))?;
     if !has_extended_key_usage(&proximity, ID_KP_CMC_RA)? {
         return Err(forbidden(
@@ -205,17 +228,17 @@ pub(crate) fn check_rvr(
     }
 
     // 6. Agent proximity (BRSKI-PRM section 7.3.1): the agent-signed-data in the PVR is signed
-    //    by the agent certificate the registrar names, that certificate belongs to the same
-    //    domain as the registrar, and it names this pledge.
-    let agent_chain: Vec<Vec<u8>> = rvr
+    //    by the agent certificate the registrar names, that certificate is issued by one of the
+    //    registrar's CAs, and it names this pledge. Further certificates in agent-sign-cert are
+    //    not used: see above.
+    let agent = rvr
         .details
         .agent_sign_cert
         .as_ref()
+        .and_then(|chain| chain.first())
         .ok_or_else(|| forbidden("RVR has no agent-sign-cert"))?
-        .iter()
-        .map(|c| c.to_der())
-        .collect::<Result<_, _>>()?;
-    let agent = verify_chain(std::slice::from_ref(&domain_ca), &agent_chain)
+        .to_der()?;
+    let agent = verify_chain(domain_cas, &[agent])
         .map_err(|_| forbidden("agent-sign-cert is not from the registrar's domain"))?;
     let asd = pvr
         .details
@@ -251,6 +274,7 @@ mod tests {
     use signeable_payload::header::HeaderSet;
 
     const SERIAL: &str = "00-D0-E5-F2-00-02";
+    const NONCE: &[u8] = b"0123456789abcdef";
     const COSE: TokenType = TokenType::Voucher(VoucherTokenType::COSE);
 
     struct Setup {
@@ -311,7 +335,7 @@ mod tests {
     ) -> Vec<u8> {
         let mut details = VoucherRequestArtifactDetails::default();
         details.serial_number = SERIAL.to_string();
-        details.nonce = Some(b"42".to_vec());
+        details.nonce = Some(NONCE.to_vec());
         details.agent_provided_proximity_registrar_cert = Some(proximity.clone().into());
         details.agent_signed_data = Some(asd(agent, asd_serial));
         let mut header = HeaderSet::new();
@@ -336,7 +360,7 @@ mod tests {
         details.idevid_issuer = Some(pvr_idevid_issuer(&pvr));
         details.agent_sign_cert = Some(vec![agent.clone().into()]);
         details.serial_number = SERIAL.to_string();
-        details.nonce = Some(b"42".to_vec());
+        details.nonce = Some(NONCE.to_vec());
         details.prior_signed_voucher_request = Some(pvr);
         VoucherRequest { details }
     }
@@ -388,6 +412,120 @@ mod tests {
             &s.attacker.registrar_ca.0
         };
         check_with_ca(s, rvr, registrar, ca)
+    }
+
+    /// A certificate for `subject` and `key`, issued by `issuer` or self-signed: a CA
+    /// certificate, or with `registrar` an end-entity certificate with id-kp-cmcRA.
+    fn certificate(
+        subject: &openssl::x509::X509NameRef,
+        key: &PKey<openssl::pkey::Public>,
+        issuer: (&openssl::x509::X509NameRef, &PKey<Private>),
+        registrar: bool,
+    ) -> X509 {
+        use openssl::{asn1::Asn1Time, bn::BigNum, hash::MessageDigest, x509::extension};
+        let mut b = X509::builder().unwrap();
+        b.set_version(2).unwrap();
+        b.set_serial_number(&BigNum::from_u32(7).unwrap().to_asn1_integer().unwrap())
+            .unwrap();
+        b.set_subject_name(subject).unwrap();
+        b.set_pubkey(key).unwrap();
+        b.set_issuer_name(issuer.0).unwrap();
+        b.set_not_before(&Asn1Time::days_from_now(0).unwrap())
+            .unwrap();
+        b.set_not_after(&Asn1Time::days_from_now(1).unwrap())
+            .unwrap();
+        let extension = if registrar {
+            extension::ExtendedKeyUsage::new()
+                .other(ID_KP_CMC_RA)
+                .build()
+        } else {
+            extension::BasicConstraints::new().critical().ca().build()
+        };
+        b.append_extension(extension.unwrap()).unwrap();
+        b.sign(issuer.1, MessageDigest::sha256()).unwrap();
+        b.build()
+    }
+
+    /// A CA certificate with the name and key of `victim_ca`, issued by `issuer`: what anyone
+    /// with a CA of their own can make of another domain's CA certificate.
+    fn cross_certificate(victim_ca: &X509, issuer: &(X509, PKey<Private>)) -> X509 {
+        certificate(
+            victim_ca.subject_name(),
+            &victim_ca.public_key().unwrap(),
+            (issuer.0.subject_name(), &issuer.1),
+            false,
+        )
+    }
+
+    /// An owner CA and a registrar certificate of it, under a name of its own. The two example
+    /// PKIs of [`setup`] carry the same names, which no path can be built across.
+    fn domain(name: &str) -> ((X509, PKey<Private>), X509) {
+        use openssl::{ec, nid::Nid, x509::X509NameBuilder};
+        let key = || {
+            let group = ec::EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+            PKey::from_ec_key(ec::EcKey::generate(&group).unwrap()).unwrap()
+        };
+        let public = |key: &PKey<Private>| {
+            PKey::public_key_from_der(&key.public_key_to_der().unwrap()).unwrap()
+        };
+        let named = |cn: &str| {
+            let mut name = X509NameBuilder::new().unwrap();
+            name.append_entry_by_nid(Nid::COMMONNAME, cn).unwrap();
+            name.build()
+        };
+        let (ca_name, ca_key) = (named(name), key());
+        let ca = certificate(&ca_name, &public(&ca_key), (&ca_name, &ca_key), false);
+        let registrar = certificate(
+            &named("registrar"),
+            &public(&key()),
+            (&ca_name, &ca_key),
+            true,
+        );
+        ((ca, ca_key), registrar)
+    }
+
+    #[test]
+    fn rejects_another_domains_certificates_under_a_cross_certificate() {
+        // The pledge was shown the victim's registrar and triggered by the victim's agent. An
+        // attacker with that PVR and a domain of its own wants the voucher for its domain. It
+        // cross-certifies the victim's CA under its own root and ships that with the request, so
+        // that the victim's registrar and agent certificates chain to the attacker's root.
+        let s = setup();
+        let (evil_ca, evil_registrar) = domain("Evil Root CA");
+        let cross = cross_certificate(&s.certs.registrar_ca.0, &evil_ca);
+        let mut r = rvr(&s, signed_pvr(&s, &s.certs.pledge));
+        r.details.agent_sign_cert = Some(vec![
+            s.certs.registrar_agent.0.clone().into(),
+            cross.clone().into(),
+        ]);
+        let chain = [
+            evil_registrar.to_der().unwrap(),
+            cross.to_der().unwrap(),
+            evil_ca.0.to_der().unwrap(),
+        ];
+        let result = check_rvr(&s.config, &COSE, &r, &chain);
+        assert!(
+            matches!(&result, Err(ServerError::Forbidden(m)) if m.contains("another domain")),
+            "{:?}",
+            result.map(|_| "voucher")
+        );
+    }
+
+    #[test]
+    fn accepts_registrar_and_agent_below_an_issuing_ca() {
+        // Chain of three: registrar and agent come from an issuing CA below the domain root, the
+        // root is pinned.
+        let s = setup();
+        let (root, _) = domain("Domain Root CA");
+        let issuing = cross_certificate(&s.certs.registrar_ca.0, &root);
+        let r = rvr(&s, signed_pvr(&s, &s.certs.pledge));
+        let chain = [
+            s.certs.registrar.0.to_der().unwrap(),
+            issuing.to_der().unwrap(),
+            root.0.to_der().unwrap(),
+        ];
+        let (_, pinned) = check_rvr(&s.config, &COSE, &r, &chain).unwrap();
+        assert_eq!(pinned.to_der().unwrap(), root.0.to_der().unwrap());
     }
 
     #[test]
@@ -521,7 +659,7 @@ mod tests {
         let s = setup();
         let mut details = VoucherRequestArtifactDetails::default();
         details.serial_number = SERIAL.to_string();
-        details.nonce = Some(b"42".to_vec());
+        details.nonce = Some(NONCE.to_vec());
         let mut header = HeaderSet::new();
         header.set_algorithm("ES256", true);
         header.set_x509_certificate_chain(&[s.certs.pledge.0.to_der().unwrap()], true);
@@ -538,6 +676,38 @@ mod tests {
         details.prior_signed_voucher_request = Some(pvr);
         let res = check(&s, &VoucherRequest { details }, &s.certs.registrar.0);
         assert!(matches!(res, Err(ServerError::Forbidden(_))), "{res:?}");
+    }
+
+    #[test]
+    fn rejects_missing_short_or_long_nonce() {
+        let s = setup();
+        for nonce in [None, Some(vec![1; 7]), Some(vec![1; 33])] {
+            let mut details = VoucherRequestArtifactDetails::default();
+            details.serial_number = SERIAL.to_string();
+            details.nonce = nonce.clone();
+            details.agent_provided_proximity_registrar_cert =
+                Some(s.certs.registrar.0.clone().into());
+            details.agent_signed_data = Some(asd(&s.certs.registrar_agent.1, SERIAL));
+            let mut header = HeaderSet::new();
+            header.set_algorithm("ES256", true);
+            header.set_x509_certificate_chain(&[s.certs.pledge.0.to_der().unwrap()], true);
+            let pvr = Unsigned::new(VoucherRequest { details }, header)
+                .into_signeable_boxed(COSE.signature_type().get_sv().unwrap())
+                .sign(
+                    s.certs.pledge.1.private_key_to_pkcs8().unwrap(),
+                    BasicSigningContext::new(),
+                )
+                .unwrap()
+                .data();
+            let mut r = rvr(&s, pvr);
+            r.details.nonce = nonce;
+            let result = check(&s, &r, &s.certs.registrar.0);
+            assert!(
+                matches!(result, Err(ServerError::BadRequestWithReason(_))),
+                "{:?}",
+                result.map(|_| "voucher")
+            );
+        }
     }
 
     #[test]
@@ -681,7 +851,7 @@ mod tests {
             events[0]["domainID"],
             openssl::base64::encode_block(&domain)
         );
-        assert_eq!(events[0]["nonce"], openssl::base64::encode_block(b"42"));
+        assert_eq!(events[0]["nonce"], openssl::base64::encode_block(NONCE));
         assert_eq!(events[0]["assertion"], "agent-proximity");
         assert!(chrono::DateTime::parse_from_rfc3339(events[0]["date"].as_str().unwrap()).is_ok());
     }
