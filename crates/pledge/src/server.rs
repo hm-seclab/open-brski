@@ -62,6 +62,7 @@ pub async fn get_app(config: &ParsedConfig) -> anyhow::Result<Router<()>, AppErr
                 event!(Level::INFO, "Response: {:?}", response);
             },
         ));
+    let app = common::middleware::limit_requests(app);
 
     tokio::spawn(async move {
         let sleep = time::sleep(Duration::from_millis(10));

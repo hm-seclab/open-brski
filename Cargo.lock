@@ -543,6 +543,8 @@ dependencies = [
  "signeable-payload",
  "thiserror",
  "tokio",
+ "tower",
+ "tower-http 0.7.1",
  "tracing",
 ]
 
@@ -3170,6 +3172,7 @@ dependencies = [
  "pin-project-lite",
  "sync_wrapper",
  "tokio",
+ "tokio-util",
  "tower-layer",
  "tower-service",
  "tracing",
@@ -3203,8 +3206,10 @@ dependencies = [
  "bytes",
  "http",
  "http-body",
+ "http-body-util",
  "percent-encoding",
  "pin-project-lite",
+ "tokio",
  "tower-layer",
  "tower-service",
  "tracing",

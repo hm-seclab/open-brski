@@ -28,5 +28,5 @@ pub async fn get_app(config: &ParsedConfig) -> anyhow::Result<Router<()>, AppErr
             common::middleware::log_request_size,
         ));
 
-    Ok(app)
+    Ok(common::middleware::limit_requests(app))
 }

@@ -32,5 +32,5 @@ pub async fn get_app(config: &ParsedConfig) -> anyhow::Result<Router<()>, AppErr
 
     let app = routes.with_state(state);
 
-    Ok(app)
+    Ok(common::middleware::limit_requests(app))
 }
