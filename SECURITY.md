@@ -20,6 +20,15 @@ You will get an answer within 14 days. We follow coordinated disclosure: fixes a
 private security advisory and published together with it, at a date agreed with you. Reporters are
 credited in the advisory unless they prefer otherwise.
 
+## Acknowledgements
+
+We thank the people who reported vulnerabilities to us:
+
+- JiongHan Wang (王炯涵, [@Wang-jiong-han](https://github.com/Wang-jiong-han)), University of
+  Science and Technology of China:
+  [GHSA-h9gx-8hf8-6phv](https://github.com/hm-seclab/open-brski/security/advisories/GHSA-h9gx-8hf8-6phv),
+  fixed in 0.2.0
+
 ## Supported versions
 
 Only `main` and the latest release receive security fixes.
