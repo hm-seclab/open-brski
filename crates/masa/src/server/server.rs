@@ -1,26 +1,26 @@
 use core::time::Duration;
 
-use crate::parsed_config::ParsedConfig;
+use std::sync::Arc;
+
+use crate::{audit_log::AuditLog, parsed_config::ParsedConfig};
 use axum::Router;
 use common::error::AppError;
-use reqwest::Client;
 use tower_http::{classify::ServerErrorsFailureClass, trace::TraceLayer};
-use tracing::{error, error_span, Span};
+use tracing::{error, Span};
 
 use super::handlers::brski_routes;
 
 #[derive(Clone)]
 pub struct ServerState {
     pub config: ParsedConfig,
-    pub client: reqwest::Client,
+    /// Kept in memory only, see `audit_log`.
+    pub(crate) audit_log: Arc<AuditLog>,
 }
 
 pub async fn get_app(config: &ParsedConfig) -> anyhow::Result<Router<()>, AppError> {
-    let client = Client::new();
-
     let state = ServerState {
         config: config.clone(),
-        client: client.clone(),
+        audit_log: Arc::default(),
     };
 
     let routes = Router::new()
@@ -37,5 +37,5 @@ pub async fn get_app(config: &ParsedConfig) -> anyhow::Result<Router<()>, AppErr
 
     let app = routes.with_state(state);
 
-    Ok(app)
+    Ok(common::middleware::limit_requests(app))
 }

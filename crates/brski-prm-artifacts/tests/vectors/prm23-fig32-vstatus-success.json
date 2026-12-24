@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "status": true,
+  "reason": "Voucher successfully processed.",
+  "reason-context": {
+    "pvs-details": "Current date 5/23/2024"
+  }
+}

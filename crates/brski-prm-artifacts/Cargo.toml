@@ -5,26 +5,38 @@ edition.workspace = true
 license = "MIT"
 keywords = ["brski-prm", "voucher-artifact", "authentication"]
 categories = ["authentication"]
-homepage = ""
 repository = ""
 readme = "README.md"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+publish.workspace = true
+
 [features]
 clock = ["chrono/now", "ietf-voucher/clock"]
-json = ["serde_with"]
+json = []
 
 [dependencies]
 serde = { version = "1.0.197", features = ["derive"] }
 chrono = { version = "0.4.37", features = ["serde", "now"] }
-strum = { version = "0.26.2", features = ["derive"] }
-thiserror = "1.0.58"
-serde_with = { version = "3.8.1", features = ["base64"], optional = true}
+strum.workspace = true
+thiserror.workspace = true
+serde_with = "3.8.1"
 ietf-voucher.workspace = true
 anyhow = "1.0"
 tracing = "0.1.40"
 signeable-payload.workspace = true
-base64 = "0.22.1"
+base64.workspace = true
+# Enroll-Resp: certs-only CMS SignedData, without OpenSSL so pledge-lib can use it.
+cms.workspace = true
 [dev-dependencies]
+# The COSE interop tests against draft-ietf-anima-constrained-voucher-32 need the COSE signer.
+signeable-payload = { workspace = true, features = ["cose"] }
+x509-cert.workspace = true
 example-certs = { path = "../example-certs" }
+serde_json.workspace = true
+ciborium.workspace = true
+rcgen.workspace = true
+
+[lints]
+workspace = true

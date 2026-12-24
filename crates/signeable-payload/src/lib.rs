@@ -1,10 +1,9 @@
-#![feature(trait_alias)]
 pub mod error;
 pub mod signeable;
 use error::SigneableError;
 use serde::{de::DeserializeOwned, Serialize};
 pub use signeable::*;
-use signer_verifyer::{MultipleSignerVerifyer, SignatureAdder};
+use signer_verifyer::SignatureAdder;
 pub mod algorithm;
 
 #[cfg(feature = "cose")]
@@ -19,17 +18,12 @@ pub type DefaultSignerVerifyer = jws::JoseSignerVerifyer;
 #[cfg(all(feature = "cose", not(feature = "jws")))]
 pub type DefaultSignerVerifyer = cose::CoseSignerVerifyer;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub enum SignatureType {
+    #[default]
     None,
     JWS,
     COSE,
-}
-
-impl Default for SignatureType {
-    fn default() -> Self {
-        SignatureType::None
-    }
 }
 
 impl SignatureType {

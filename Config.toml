@@ -2,7 +2,6 @@ mode = "PRM" # unspecified "other" mode not implemented
 
 [masa]
 ca_certificate = "reference_keys/masa/certificate-authority/vendor-ca.cert"
-ca_key = "reference_keys/masa/certificate-authority/vendor-ca.key"
 masa_certificate = "reference_keys/masa/signing-authority/vendor.cert"
 masa_key = "reference_keys/masa/signing-authority/vendor.key"
 registrar_ee_certificate = "reference_keys/registrar/signing-authority/registrar.cert"
@@ -13,15 +12,23 @@ ca_key = "reference_keys/registrar/certificate-authority/registrar-ca.key"
 registrar_certificate = "reference_keys/registrar/signing-authority/registrar.cert"
 registrar_key = "reference_keys/registrar/signing-authority/registrar.key"
 reg_agt_ee_cert = "reference_keys/registrar-agent/registrar-agent.cert"
+idevid_ca_certificate = "reference_keys/masa/certificate-authority/vendor-ca.cert"
+masa_url = "https://localhost:3000"
+masa_ca_certificate = "reference_keys/masa/certificate-authority/masa-ca.cert"
 
 [registrar_agent]
 ee_certificate = "reference_keys/registrar-agent/registrar-agent.cert"
 ee_key = "reference_keys/registrar-agent/registrar-agent.key"
-registrar_certificate = "reference_keys/registrar/certificate-authority/registrar-ca.cert"
-registrar_url = "http://localhost:3001"
+registrar_certificate = "reference_keys/registrar/signing-authority/registrar.cert"
+registrar_ca_certificate = "reference_keys/registrar/certificate-authority/registrar-ca.cert"
+registrar_url = "https://localhost:3001"
+pledge_url = "http://localhost:3002"
 bootstrap_serials = ["00-D0-E5-F2-00-02"]
+autodiscover = false # true: find the pledge via mDNS, pledge_url is the fallback
 
 [pledge]
 idevid_certificate = "reference_keys/pledge/pledge.cert"
 idevid_privkey = "reference_keys/pledge/pledge.key"
+vendor_ca_certificate = "reference_keys/masa/certificate-authority/masa-ca.cert"
 idev_id = "00-D0-E5-F2-00-02"
+mdns_advertise = true # as 00-D0-E5-F2-00-02._brski-pledge._tcp.local

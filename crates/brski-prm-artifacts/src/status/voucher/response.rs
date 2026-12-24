@@ -1,7 +1,4 @@
-use crate::{
-    error::BRSKIPRMError,
-    token_type::{self, PlainTokenType},
-};
+use crate::{error::BRSKIPRMError, token_type::PlainTokenType};
 
 use ietf_voucher::pki::X509;
 use signeable_payload::{algorithm::Algorithm, header::HeaderSet, signeable::unsigned::Unsigned};
@@ -22,9 +19,9 @@ impl TryFrom<VoucherStatusResponse> for Unsigned<VoucherStatus> {
         header_set.set_x509_certificate_chain(&value.pledge_idevid_certs, true);
         header_set.set_algorithm(Algorithm::ES256.to_string(), true);
         header_set.set_token_type(value.signature_type.as_token_type(), false);
-        header_set.set_content_type(value.signature_type.as_content_type(), false);
 
-        let data = Unsigned::new(value.status, header_set);
+        let data = Unsigned::new(value.status, header_set)
+            .with_content_type(value.signature_type.as_content_type());
         Ok(data)
     }
 }

@@ -9,11 +9,21 @@ use std::{
     sync::LazyLock,
 };
 
+/// The most certificates a verifier accepts in one certificate header (x5c, x5chain, x5bag).
+/// A BRSKI artifact carries a signer certificate and its chain, an RVR bag also the pledge's.
+pub const MAX_CERTIFICATES: usize = 16;
+
 /// Represent JWS protected and unprotected header claims
 #[derive(Debug, Eq, PartialEq, Clone)]
 pub struct HeaderSet {
     pub(crate) protected: Map<String, Value>,
     pub(crate) unprotected: Map<String, Value>,
+}
+
+impl Default for HeaderSet {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl HeaderSet {
@@ -47,7 +57,7 @@ impl HeaderSet {
     /// Return the value for algorithm header claim (alg).
     pub fn algorithm(&self) -> Option<&str> {
         match self.claim("alg") {
-            Some(Value::String(val)) => Some(&val),
+            Some(Value::String(val)) => Some(val),
             _ => None,
         }
     }
@@ -91,7 +101,7 @@ impl HeaderSet {
     /// # Arguments
     ///
     /// * `values` - X.509 certificate chain
-    pub fn set_x509_certificate_chain(&mut self, values: &Vec<impl AsRef<[u8]>>, protection: bool) {
+    pub fn set_x509_certificate_chain(&mut self, values: &[impl AsRef<[u8]>], protection: bool) {
         let key = "x5c";
         let vec = values
             .iter()
@@ -108,7 +118,34 @@ impl HeaderSet {
 
     /// Return values for a X.509 certificate chain header claim (x5c).
     pub fn x509_certificate_chain(&self) -> Option<Vec<Vec<u8>>> {
-        match self.claim("x5c") {
+        self.certificates("x5c")
+    }
+
+    /// Set the COSE x5bag header parameter (RFC 9360 section 2): an unordered bag of
+    /// certificates, which may contain certificates unrelated to the signer. JWS has no such
+    /// header parameter, so only COSE artifacts use it.
+    pub fn set_x509_certificate_bag(&mut self, values: &[impl AsRef<[u8]>], protection: bool) {
+        let key = "x5bag";
+        let vec = values
+            .iter()
+            .map(|v| Value::String(BASE64_STANDARD.encode(v)))
+            .collect();
+        if protection {
+            self.unprotected.remove(key);
+            self.protected.insert(key.to_string(), Value::Array(vec));
+        } else {
+            self.protected.remove(key);
+            self.unprotected.insert(key.to_string(), Value::Array(vec));
+        }
+    }
+
+    /// Return the certificates of the COSE x5bag header parameter.
+    pub fn x509_certificate_bag(&self) -> Option<Vec<Vec<u8>>> {
+        self.certificates("x5bag")
+    }
+
+    fn certificates(&self, key: &str) -> Option<Vec<Vec<u8>>> {
+        match self.claim(key) {
             Some(Value::Array(vals)) => {
                 let mut vec = Vec::with_capacity(vals.len());
                 for val in vals {
@@ -151,10 +188,7 @@ impl HeaderSet {
     /// Return the value for X.509 certificate SHA-1 thumbprint header claim (x5t).
     pub fn x509_certificate_sha1_thumbprint(&self) -> Option<Vec<u8>> {
         match self.claim("x5t") {
-            Some(Value::String(val)) => match BASE64_URL_SAFE_NO_PAD.decode(val) {
-                Ok(val2) => Some(val2),
-                Err(_) => None,
-            },
+            Some(Value::String(val)) => BASE64_URL_SAFE_NO_PAD.decode(val).ok(),
             _ => None,
         }
     }
@@ -184,10 +218,7 @@ impl HeaderSet {
     /// Return the value for X.509 certificate SHA-256 thumbprint header claim (x5t#S256).
     pub fn x509_certificate_sha256_thumbprint(&self) -> Option<Vec<u8>> {
         match self.claim("x5t#S256") {
-            Some(Value::String(val)) => match BASE64_URL_SAFE_NO_PAD.decode(val) {
-                Ok(val2) => Some(val2),
-                Err(_) => None,
-            },
+            Some(Value::String(val)) => BASE64_URL_SAFE_NO_PAD.decode(val).ok(),
             _ => None,
         }
     }
@@ -275,7 +306,7 @@ impl HeaderSet {
     /// # Arguments
     ///
     /// * `values` - critical claim names
-    pub fn set_critical(&mut self, values: &Vec<impl AsRef<str>>) {
+    pub fn set_critical(&mut self, values: &[impl AsRef<str>]) {
         let key = "crit";
         let vec = values
             .iter()
@@ -368,10 +399,7 @@ impl HeaderSet {
     /// Return the value for nonce header claim (nonce).
     pub fn nonce(&self) -> Option<Vec<u8>> {
         match self.claim("nonce") {
-            Some(Value::String(val)) => match BASE64_URL_SAFE_NO_PAD.decode(val) {
-                Ok(val2) => Some(val2),
-                Err(_) => None,
-            },
+            Some(Value::String(val)) => BASE64_URL_SAFE_NO_PAD.decode(val).ok(),
             _ => None,
         }
     }
@@ -417,10 +445,6 @@ impl HeaderSet {
             map.insert(key.clone(), value.clone());
         }
         map
-    }
-
-    fn len(&self) -> usize {
-        self.protected.len() + self.unprotected.len()
     }
 
     fn claim(&self, key: &str) -> Option<&Value> {

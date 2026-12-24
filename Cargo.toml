@@ -3,10 +3,15 @@
 [workspace]
 members = ["crates/*"]
 resolver = "2"
-exclude = ["crates/flutter_bridge"]
+
+[workspace.lints.clippy]
+# The crates use the server/server.rs layout throughout.
+module_inception = "allow"
 
 [workspace.package]
-version = "0.1.0"
+license = "MIT"
+publish = false
+version = "0.2.0"
 edition = "2021"
 
 [profile.release]
@@ -21,30 +26,42 @@ debug = true
 
 tokio = { version = "1.0", features = ["full", "tracing"] }
 anyhow = "1.0"
-axum = { version = "0.7.4", features = ["macros"]}
+axum = { version = "0.8", features = ["macros"]}
 openssl = { version = "0.10.64", features = ["vendored"]}
 serde = { version = "1.0.197", features = ["derive"] }
-serde_bytes = "0.11.14"
-josekit = "0.8.6"
+josekit = "0.11"
 tracing = "0.1.40"
 tracing-subscriber = "0.3.18"
-tower-http = { version = "0.5.2", features = ["trace"]}
-reqwest = { version = "0.11.22", features = ["json"] }
+tower-http = { version = "0.7", features = ["trace", "timeout", "limit"]}
+reqwest = { version = "0.13", features = ["json"] }
+# TLS between agent, registrar and MASA: rustls with the aws-lc-rs provider reqwest uses anyway.
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "logging"] }
+rustls-pki-types = { version = "1.16", features = ["std"] }
+axum-server = { version = "0.9", features = ["tls-rustls-no-provider"] }
 chrono = "^0.4"
-ring = { git = "https://github.com/briansmith/ring", features = ["less-safe-getrandom-espidf"]  }
-x509-cert ={ git = "https://github.com/RustCrypto/formats", package = "x509-cert", features = ["builder"]}
-p256 = { version = "=0.14.0-pre.2"}
-sha2 = { version = "=0.11.0-pre.4", features = ["oid"] }
-ecdsa = { version = "=0.17.0-pre.9", features = ["digest", "pem"] }
+ring = { version = "0.17", features = ["less-safe-getrandom-espidf"]  }
+x509-cert = { version = "0.3", features = ["builder"]}
+p256 = { version = "0.14" }
+sha2 = { version = "0.11", features = ["oid"] }
+sha1 = { version = "0.11", default-features = false }
+ecdsa = { version = "0.17", features = ["digest", "pem"] }
 ciborium = { version = "0.2.2" }
-rand = "0.8.5"
+rand = "0.10"
 serde_json = "1.0.117"
-tower = { version = "0.4.13" }
+tower = { version = "0.5", features = ["util", "limit", "load-shed"] }
 dyn-clone = "1.0.17"
 async-trait = "0.1.80"
-base64 = "0.22.1"
-hyper = "0.14.27"
-thiserror = "1.0.61"
+base64 = "0.23"
+hyper = "1"
+thiserror = "2"
+rcgen = { version = "0.14", features = ["crypto", "x509-parser"] }
+coset = "0.4"
+strum = { version = "0.28", features = ["derive"] }
+# Pinned: a release candidate may change its API between candidates.
+cms = { version = "=0.3.0-rc.2", default-features = false }
+
+# DNS-SD over mDNS for pledge discovery (BRSKI-PRM section 6.1.2); pure Rust, no system daemon.
+mdns-sd = { version = "0.23", default-features = false, features = ["async"] }
 
 # Crates
 cli = { path = "./crates/cli" }
@@ -56,6 +73,5 @@ ietf-voucher = { path = "./crates/ietf-voucher"}
 brski-prm-artifacts = { path = "./crates/brski-prm-artifacts"}
 pledge = { path = "./crates/pledge" }
 masa = { path = "./crates/masa" }
-consts = { path = "./crates/consts" }
 pledge-lib = { path = "./crates/pledge-lib" }
 signeable-payload = { path = "./crates/signeable-payload", features = ["axum"]}

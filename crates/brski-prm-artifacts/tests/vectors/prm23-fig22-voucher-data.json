@@ -1,0 +1,9 @@
+{
+  "ietf-voucher:voucher": {
+    "created-on": "2025-01-04T00:00:02.000Z",
+    "nonce": "base64encodedvalue==",
+    "assertion": "agent-proximity",
+    "pinned-domain-cert": "base64encodedvalue==",
+    "serial-number": "vendor-pledge4711"
+  }
+}

@@ -65,9 +65,11 @@ impl<'de> Deserialize<'de> for Pkey {
     }
 }
 
+/// The DER SubjectPublicKeyInfo (RFC 7250 section 3), as the YANG binary leaves carry it and as
+/// the non-OpenSSL Pkey returns it. The `Binary` serde adapter encodes this.
 impl AsRef<[u8]> for Pkey {
     fn as_ref(&self) -> &[u8] {
-        &self.pem
+        &self.der
     }
 }
 
@@ -76,6 +78,11 @@ impl TryFrom<Vec<u8>> for Pkey {
 
     fn try_from(value: Vec<u8>) -> Result<Self, Self::Error> {
         let pkey = openssl::pkey::PKey::public_key_from_der(&value)?;
-        Ok(Pkey::from(pkey))
+        // Keeps the received encoding, so a voucher re-encodes to the same bytes.
+        Ok(Pkey {
+            pem: pkey.public_key_to_pem()?,
+            key: pkey,
+            der: value,
+        })
     }
 }

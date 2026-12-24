@@ -15,10 +15,14 @@ pub enum VoucherError {
     SerialMismatch,
     #[error("Voucher issuer kid required from pledge's IDevID certificate to check if it matches the voucher's issuer kid value")]
     IssuerKidRequired,
+    #[error("Voucher idevid-issuer does not match the pledge's IDevID")]
+    IssuerMismatch,
     #[error("Pledge needs to provide the nonce it sent during the bootstrap process to compare it to the nonce contained in the voucher")]
     NonceRequired,
     #[error("Voucher nonce does not match pledge nonce")]
     NonceMismatch,
+    #[error("Voucher demands revocation checks, which are not supported")]
+    RevocationChecksUnsupported,
 
     #[error("Missing pinnsed-domain-cert field in voucher on pledge. See more at RFC 8995 section 5.6.1")]
     MissingPinnedDomainCert,

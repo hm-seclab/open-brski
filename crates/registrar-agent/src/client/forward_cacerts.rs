@@ -1,7 +1,6 @@
 use brski_prm_artifacts::cacerts::response_payload::CaCerts;
 use common::server_error::ServerError;
 use signeable_payload::signeable::raw_signed::RawSigned;
-use tracing::event;
 
 use crate::{pledge_communicator::PledgeCtx, server::server::ServerState};
 

@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+license.workspace = true
+publish.workspace = true
+
 [features]
 clock = ["chrono/now", "brski-prm-artifacts/clock"]
 
@@ -15,6 +18,21 @@ x509-cert.workspace = true
 p256.workspace = true
 ecdsa.workspace = true
 sha2.workspace = true
+# Only for the rfc8366bis idevid-issuer fallback of an IDevID without AKI.
+sha1.workspace = true
 tracing.workspace = true
 anyhow.workspace = true
 signeable-payload.workspace = true
+# Reading created-on from the agent-signed data on pledges without a clock.
+serde_json.workspace = true
+base64.workspace = true
+ciborium.workspace = true
+coset.workspace = true
+[dev-dependencies]
+example-certs.workspace = true
+rcgen.workspace = true
+# The voucher tests cover both formats.
+signeable-payload = { workspace = true, features = ["jws", "cose"] }
+
+[lints]
+workspace = true

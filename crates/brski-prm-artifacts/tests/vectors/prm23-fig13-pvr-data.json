@@ -1,0 +1,10 @@
+{
+  "ietf-voucher-request:voucher": {
+    "created-on": "2021-04-16T00:00:02.000Z",
+    "nonce": "eDs++/FuDHGUnRxN3E14CQ==",
+    "serial-number": "vendor-pledge4711",
+    "assertion": "agent-proximity",
+    "agent-provided-proximity-registrar-cert": "base64encodedvalue==",
+    "agent-signed-data": "base64encodedvalue=="
+  }
+}

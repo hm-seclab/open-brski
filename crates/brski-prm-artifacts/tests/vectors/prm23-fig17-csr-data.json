@@ -1,0 +1,5 @@
+{
+  "ietf-ztp-types": {
+    "p10-csr": "base64encodedvalue=="
+  }
+}

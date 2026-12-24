@@ -2,7 +2,7 @@ use std::str::FromStr;
 
 use rcgen::{Certificate, CertificateParams};
 
-use rcgen::{Ia5String, KeyPair};
+use rcgen::{string::Ia5String, KeyPair};
 use time::OffsetDateTime;
 
 pub fn generate_regagt_cert(
@@ -33,19 +33,20 @@ pub fn generate_regagt_cert(
     );
 
     params.distinguished_name = dn;
-    // TODO we currently *must* errorusly set this to include a CA, or rcgen will not include the subject key identifier...
-    params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Constrained(0));
-
-    // todo find out what OID enabled CMS signing
-    params.extended_key_usages = vec![
-        rcgen::ExtendedKeyUsagePurpose::ClientAuth,
-        rcgen::ExtendedKeyUsagePurpose::CodeSigning,
-    ];
+    // An end-entity certificate: TLS client towards the registrar, and signing agent-signed-data.
+    params.is_ca = rcgen::IsCa::ExplicitNoCa;
+    params.key_usages = vec![rcgen::KeyUsagePurpose::DigitalSignature];
+    params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ClientAuth];
 
     // key pair
 
     let key_pair = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
-    let cert = params.signed_by(&key_pair, ca_cert, ca_key).unwrap();
+    let cert = params
+        .signed_by(
+            &key_pair,
+            &rcgen::Issuer::from_ca_cert_der(ca_cert.der(), &ca_key).unwrap(),
+        )
+        .unwrap();
 
     (cert, key_pair)
 }

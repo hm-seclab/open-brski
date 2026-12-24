@@ -1,10 +1,6 @@
-use crate::{
-    cacerts::response_payload::CaCerts,
-    token_type::{self, PlainTokenType, JOSE, PKCS7},
-};
+use crate::{cacerts::response_payload::CaCerts, token_type::PlainTokenType};
 use ietf_voucher::pki::X509;
 use signeable_payload::signeable::unsigned::Unsigned;
-use std::borrow::ToOwned;
 
 #[derive(Debug, Clone)]
 pub struct CaCertsResponse {
@@ -23,15 +19,11 @@ impl TryFrom<CaCertsResponse> for Unsigned<CaCerts> {
             signeable_payload::algorithm::Algorithm::ES256.to_string(),
             true,
         );
-        header_set.set_critical(&vec!["created-on"]);
-        header_set.set_content_type(value.signature_type.as_content_type(), false);
-        header_set.set_claim(
-            "created-on",
-            Some(chrono::Utc::now().to_string().into()),
-            true,
-        )?;
+        // draft-ietf-anima-brski-prm section 7.5.2.2 defines only alg and x5c here; unlike the
+        // PER there is no created-on, so no crit either.
 
-        Ok(Unsigned::new(value.payload, header_set))
+        Ok(Unsigned::new(value.payload, header_set)
+            .with_content_type(value.signature_type.as_content_type()))
     }
 }
 

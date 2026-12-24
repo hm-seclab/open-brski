@@ -1,26 +1,15 @@
-use axum::{
-    body::Bytes,
-    debug_handler,
-    extract::State,
-    http::{
-        header::{ACCEPT, CONTENT_TYPE},
-        HeaderMap,
-    },
-    Json,
-};
+use axum::{body::Bytes, extract::State, http::HeaderMap};
 use brski_prm_artifacts::{
     per::{response_payload::PledgeEnrollRequest, trigger::EnrollTrigger},
-    token_type::{DataInterchangeFormat, PlainTokenType, JSON},
+    token_type::DataInterchangeFormat,
 };
-use common::server_error::ServerError;
+use common::{media_type::same_essence, server_error::ServerError, util::content_type};
 use pledge_lib::tper::TransformPerArgs;
-use tracing::{debug, event, info, Level};
+use tracing::{event, info, Level};
 
-use signeable_payload::{
-    signeable::{signed::Signed, signing_context::BasicSigningContext, unsigned::Unsigned},
-    DefaultSignerVerifyer,
-};
+use signeable_payload::signeable::signed::Signed;
 
+use super::requested_token_type;
 use crate::server::ServerState;
 
 #[tracing::instrument(target = "Pledge", skip(state, headers, bytes))]
@@ -33,29 +22,26 @@ pub async fn handle_tper(
     event!(Level::INFO, "Received tPER request");
     event!(Level::DEBUG, "Headers: {:#?}", headers);
 
-    let content_type = headers
-        .get(CONTENT_TYPE)
-        .ok_or(ServerError::BadRequest)?
-        .to_str()
-        .map_err(|_| ServerError::BadRequest)?;
+    let content_type = content_type(&headers)?;
 
     let cloned_state = state.read().await.clone();
 
-    if content_type
-        != cloned_state
+    if !same_essence(
+        content_type,
+        cloned_state
             .config
             .pledge_info
             .data_interchance_format
-            .as_content_type()
-    {
+            .as_content_type(),
+    ) {
         return Err(ServerError::UnsupportedMediaType);
     }
 
-    let accept = headers
-        .get(ACCEPT)
-        .ok_or(ServerError::BadRequest)?
-        .to_str()
-        .map_err(|_| ServerError::BadRequest)?;
+    // Section 7.2: without Accept the pledge assumes its own format.
+    let requested_token_type = requested_token_type(
+        &headers,
+        &cloned_state.config.pledge_info.supported_token_type,
+    )?;
 
     let cloned_state = state.read().await.clone();
 
@@ -63,7 +49,6 @@ pub async fn handle_tper(
         DataInterchangeFormat::JSON => serde_json::from_slice(&bytes)?,
         DataInterchangeFormat::CBOR => ciborium::from_reader(&bytes[..])
             .map_err(|e| ServerError::InternalError(anyhow::anyhow!(e)))?,
-        _ => return Err(ServerError::UnsupportedMediaType),
     };
 
     // brski servers can currently only accept one value
@@ -77,9 +62,7 @@ pub async fn handle_tper(
 
     info!("Building tPER response payload");
 
-    let csr = pledge_lib::csr::create_csr(&private_key);
-
-    let requested_token_type = PlainTokenType::from_content_type(accept);
+    let csr = pledge_lib::csr::create_csr(&private_key)?;
 
     let x509 = brski_prm_artifacts::ietf_voucher::pki::X509::from(
         state.read().await.config.idevid_certificate.clone(),
@@ -90,6 +73,7 @@ pub async fn handle_tper(
         signature_type: requested_token_type,
         pledge_idevid_key: private_key,
         pledge_idevid_chain: vec![x509],
+        last_known_time: state.read().await.last_known_time,
     };
 
     let signed = pledge_lib::tper::transform_per(args)?;
@@ -99,14 +83,16 @@ pub async fn handle_tper(
 
 #[cfg(test)]
 mod tests {
-    use axum::{body::Body, http::Request, routing::post, Router};
-    use brski_prm_artifacts::{
-        ietf_voucher::agent_signed_data,
-        token_type::{JOSE, JSON},
+    use axum::{
+        body::Body,
+        http::{
+            header::{ACCEPT, CONTENT_TYPE},
+            Request,
+        },
     };
+    use brski_prm_artifacts::token_type::{JOSE, JSON};
 
-    use super::*;
-    use crate::{parsed_config::ParsedConfig, server::get_app, util::get_test_app};
+    use crate::util::get_test_app;
     use tower::util::ServiceExt;
 
     #[tokio::test]
@@ -178,5 +164,28 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), axum::http::StatusCode::OK);
+    }
+
+    /// Section 7.2: without Accept the pledge assumes its format and proceeds.
+    #[tokio::test]
+    async fn missing_accept_assumes_the_default() {
+        let per =
+            serde_json::to_string(&brski_prm_artifacts::per::trigger::EnrollTrigger::default())
+                .unwrap();
+        let response = get_test_app()
+            .await
+            .unwrap()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/.well-known/brski/tper")
+                    .header(CONTENT_TYPE, "Application/JSON; charset=utf-8")
+                    .body(Body::from(per))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        assert_eq!(response.headers()[CONTENT_TYPE], JOSE);
     }
 }

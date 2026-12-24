@@ -1,10 +1,9 @@
 use brski_prm_artifacts::{
     pledge_info::PledgeInfo,
-    token_type::{DataInterchangeFormat, PlainTokenType, TokenType, VoucherTokenType},
+    token_type::{DataInterchangeFormat, PlainTokenType, VoucherTokenType},
 };
 use common::server_error::ServerError;
 use dyn_clone::DynClone;
-use signeable_payload::SignatureType;
 
 pub mod http_communicator;
 
@@ -32,11 +31,15 @@ pub trait PledgeCommunicator: Send + Sync + DynClone {
         ctx: PledgeCtx,
     ) -> Result<Vec<u8>, ServerError>;
 
+    /// open-brski extension (/.well-known/brski/dif). `ServerError::NotFound` if the pledge
+    /// does not have it.
     async fn get_data_interchange_format(
         &self,
         pledge: DiscoveredPledge,
     ) -> Result<String, ServerError>;
 
+    /// open-brski extension (/.well-known/brski/pi). `ServerError::NotFound` if the pledge does
+    /// not have it.
     async fn get_pledge_info(
         &self,
         pledge: DiscoveredPledge,

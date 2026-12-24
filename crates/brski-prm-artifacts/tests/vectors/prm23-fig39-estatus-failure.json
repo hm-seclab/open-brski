@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "status": false,
+  "reason": "Enroll-Response could not be verified.",
+  "reason-context": {
+    "pes-details": "No matching trust anchor"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "status": false,
+  "reason": "Failed to authenticate MASA certificate.",
+  "reason-context": {
+    "pvs-details": "Current date 1/1/1970 < valid from 1/1/2023"
+  }
+}

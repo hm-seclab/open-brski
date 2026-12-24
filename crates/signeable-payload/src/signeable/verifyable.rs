@@ -3,9 +3,7 @@ use std::sync::Arc;
 use crate::error::SigneableError;
 
 use super::{
-    signer_verifyer::SignerVerifyer,
-    verified::{self, Verified},
-    verifying_context::BasicVeryingContext,
+    signer_verifyer::SignerVerifyer, verified::Verified, verifying_context::BasicVeryingContext,
 };
 
 pub struct Verifyable<T> {

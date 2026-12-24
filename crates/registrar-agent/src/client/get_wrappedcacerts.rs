@@ -1,5 +1,5 @@
 use brski_prm_artifacts::cacerts::response_payload::CaCerts;
-use common::server_error::ServerError;
+use common::{media_type::same_essence, server_error::ServerError};
 use signeable_payload::signeable::raw_signed::RawSigned;
 use tracing::event;
 
@@ -58,7 +58,10 @@ pub async fn get_wrappedcacerts_from_registrar(
 
     let pledge_supported_content_type = ctx.pledge_info.supported_token_type.as_content_type();
     if let Some(content_type) = response.headers().get(CONTENT_TYPE) {
-        if content_type != pledge_supported_content_type {
+        if !content_type
+            .to_str()
+            .is_ok_and(|c| same_essence(c, pledge_supported_content_type))
+        {
             return Err(ServerError::BadResponse(format!(
                 "Wrong content type in response - Expected: {}, Actual: Content Type: {}",
                 pledge_supported_content_type,
@@ -69,7 +72,7 @@ pub async fn get_wrappedcacerts_from_registrar(
         }
     }
 
-    let response_data = response.bytes().await?;
+    let response_data = common::util::read_body(response).await?;
 
     event!(
         tracing::Level::INFO,

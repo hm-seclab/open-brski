@@ -1,8 +1,6 @@
-use core::{fmt::Display, str::FromStr};
-use std::vec;
-
-use ietf_voucher::pki::X509Req;
+use ietf_voucher::{binary::Binary, pki::X509Req};
 use serde::{Deserialize, Serialize};
+use serde_with::serde_as;
 
 #[derive(Serialize, Deserialize, PartialEq, Eq, Debug, Clone)]
 pub struct PledgeEnrollRequest {
@@ -10,11 +8,11 @@ pub struct PledgeEnrollRequest {
     pub csr: ResponsePayloadInner,
 }
 
-#[cfg_attr(feature = "json", serde_with::serde_as)]
+#[serde_as]
 #[derive(Serialize, Deserialize, PartialEq, Eq, Debug, Clone)]
 #[serde(rename_all = "kebab-case")]
 pub struct ResponsePayloadInner {
-    #[cfg_attr(feature = "json", serde_as(as = "Base64"))]
+    #[serde_as(as = "Binary")]
     pub p10_csr: X509Req,
 }
 

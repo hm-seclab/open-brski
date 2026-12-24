@@ -1,0 +1,56 @@
+name: Fuzz
+
+# libFuzzer over every parser that sees bytes from the network (fuzz/). Too slow for each pull
+# request, so nightly and on demand.
+on:
+  schedule:
+    - cron: '41 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: Fuzz (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - verify_cose
+          - verify_jws
+          - deserialize_json
+          - deserialize_cbor
+          - transform_svr
+          - pledge_verify_chain
+          - common_verify_chain
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Sanitizers need nightly. The runner image ships rustup; no third-party action needed.
+      - run: rustup toolchain install nightly --profile minimal && rustup default nightly
+      - run: cargo install cargo-fuzz --locked
+      # cargo fuzz has no --locked; fetching with it fails if fuzz/Cargo.lock is out of date.
+      - run: cargo fetch --locked --manifest-path fuzz/Cargo.toml
+      # New inputs go to the first corpus directory, which libFuzzer does not create; the
+      # committed seeds stay untouched.
+      - name: Run for 5 minutes
+        run: |
+          mkdir -p "fuzz/corpus/$TARGET"
+          cargo fuzz run "$TARGET" "fuzz/corpus/$TARGET" "fuzz/seeds/$TARGET" -- -max_total_time=300
+      - name: Upload crash inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}/
+          if-no-files-found: ignore

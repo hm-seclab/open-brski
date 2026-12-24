@@ -10,12 +10,6 @@ pub enum BRSKIPRMError {
     ExpectedDecodedData,
     #[error("Missing registrar agent ee certificate subject key identifier")]
     MissingRegAgtCertSKID,
-    #[cfg(feature = "openssl")]
-    #[error(transparent)]
-    OpensslError {
-        #[from]
-        source: openssl::error::ErrorStack,
-    },
 
     #[error("Internal crate error. Please report this issue.")]
     InternalError,

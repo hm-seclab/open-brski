@@ -19,9 +19,9 @@ impl TryFrom<PledgeStatusQueryRequest> for Unsigned<PledgeStatusQuery> {
         header_set.set_x509_certificate_chain(&value.reg_agt_ee_certs, true);
         header_set.set_algorithm(Algorithm::ES256.to_string(), true);
         header_set.set_token_type(value.signature_type.as_token_type(), false);
-        header_set.set_content_type(value.signature_type.as_content_type(), false);
 
-        Ok(Unsigned::new(value.status, header_set))
+        Ok(Unsigned::new(value.status, header_set)
+            .with_content_type(value.signature_type.as_content_type()))
     }
 }
 

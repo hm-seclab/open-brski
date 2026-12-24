@@ -1,0 +1,78 @@
+[package]
+name = "open-brski-fuzz"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# Not part of the main workspace: it needs nightly and sanitizer flags.
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde_json = "1.0.117"
+ciborium = "0.2.2"
+openssl = { version = "0.10.64", features = ["vendored"] }
+# Features as the pledge and registrar binaries build them.
+signeable-payload = { path = "../crates/signeable-payload", features = ["jws", "cose"] }
+ietf-voucher = { path = "../crates/ietf-voucher", features = ["json", "openssl"] }
+brski-prm-artifacts = { path = "../crates/brski-prm-artifacts", features = ["json"] }
+pledge-lib = { path = "../crates/pledge-lib" }
+common = { path = "../crates/common" }
+x509-cert = "0.3"
+
+[dev-dependencies]
+example-certs = { path = "../crates/example-certs" }
+rcgen = { version = "0.14", features = ["crypto", "x509-parser"] }
+
+[[bin]]
+name = "verify_cose"
+path = "fuzz_targets/verify_cose.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "verify_jws"
+path = "fuzz_targets/verify_jws.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "deserialize_json"
+path = "fuzz_targets/deserialize_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "deserialize_cbor"
+path = "fuzz_targets/deserialize_cbor.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "transform_svr"
+path = "fuzz_targets/transform_svr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pledge_verify_chain"
+path = "fuzz_targets/pledge_verify_chain.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "common_verify_chain"
+path = "fuzz_targets/common_verify_chain.rs"
+test = false
+doc = false
+bench = false

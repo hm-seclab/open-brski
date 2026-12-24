@@ -1,3 +1,4 @@
+#[cfg(feature = "cose")]
 use core::fmt::Display;
 use thiserror::Error;
 #[derive(Error, Debug)]
@@ -24,6 +25,18 @@ pub enum SigneableError {
 
     #[error("General Error {0}")]
     GeneralError(#[from] anyhow::Error),
+}
+
+impl SigneableError {
+    /// Whether the signature itself does not verify, as opposed to a malformed artifact.
+    pub fn is_signature_failure(&self) -> bool {
+        match self {
+            Self::VerifyingError(_) => true,
+            #[cfg(feature = "jws")]
+            Self::JoseError(josekit::JoseError::InvalidSignature(_)) => true,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Error, Debug)]

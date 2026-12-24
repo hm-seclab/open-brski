@@ -11,6 +11,7 @@ pub struct Signeable<T> {
     payload: T,
     header: HeaderSet,
     signer: Arc<Box<dyn SignerVerifyer<T>>>,
+    content_type: Option<String>,
 }
 
 impl<T> Signeable<T> {
@@ -23,6 +24,7 @@ impl<T> Signeable<T> {
             payload,
             header,
             signer: Arc::new(Box::new(signer)),
+            content_type: None,
         }
     }
 
@@ -35,7 +37,13 @@ impl<T> Signeable<T> {
             payload,
             header,
             signer: Arc::new(signer),
+            content_type: None,
         }
+    }
+
+    pub(crate) fn with_content_type(mut self, content_type: Option<String>) -> Self {
+        self.content_type = content_type;
+        self
     }
     pub fn sign(
         self,
@@ -45,7 +53,11 @@ impl<T> Signeable<T> {
         let signed_data =
             self.signer
                 .sign(self.payload, self.header.clone(), privkey.as_ref(), ctx)?;
-        Ok(Signed::new(signed_data, self.header))
+        let signed = Signed::new(signed_data, self.header);
+        Ok(match self.content_type {
+            Some(content_type) => signed.with_content_type(content_type),
+            None => signed,
+        })
     }
 
     pub fn sign_into_verify(

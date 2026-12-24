@@ -1,6 +1,9 @@
-use brski_prm_artifacts::token_type::{DataInterchangeFormat, PKCS7};
-use common::server_error::ServerError;
-use reqwest::header::{ACCEPT, CONTENT_TYPE};
+use brski_prm_artifacts::token_type::{DataInterchangeFormat, PKCS7_CERTS_ONLY};
+use common::{media_type::same_essence, server_error::ServerError};
+use reqwest::{
+    header::{ACCEPT, CONTENT_TYPE},
+    Response, StatusCode,
+};
 use tracing::event;
 
 use super::{DiscoveredPledge, PledgeCommunicator, PledgeCtx};
@@ -13,6 +16,31 @@ pub struct HTTPCommunicator {
 impl HTTPCommunicator {
     pub fn new(client: reqwest::Client) -> Self {
         Self { client }
+    }
+}
+
+/// Checks the response's Content-Type by type and subtype; parameters and case do not matter.
+fn check_content_type(response: &Response, expected: &str) -> Result<(), ServerError> {
+    let content_type = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .ok_or_else(|| ServerError::BadResponse("No content type in response".to_string()))?;
+    match content_type.to_str() {
+        Ok(content_type) if same_essence(content_type, expected) => Ok(()),
+        _ => Err(ServerError::BadResponse(format!(
+            "Wrong content type in response - Expected: {expected}, Actual: {content_type:?}"
+        ))),
+    }
+}
+
+/// The non-standard endpoints /dif and /pi answer 404 on pledges that do not have them.
+fn not_found_or(response: &Response, what: &str) -> Result<(), ServerError> {
+    match response.status() {
+        StatusCode::NOT_FOUND => Err(ServerError::NotFound(format!("Pledge has no {what}"))),
+        status if !status.is_success() => Err(ServerError::BadResponse(format!(
+            "Requesting {what} from pledge failed, reason: {status}"
+        ))),
+        _ => Ok(()),
     }
 }
 
@@ -51,21 +79,12 @@ impl PledgeCommunicator for HTTPCommunicator {
             )));
         }
 
-        if let None = response.headers().get(CONTENT_TYPE) {
-            return Err(ServerError::BadResponse(
-                "No content type in response".to_string(),
-            ));
-        }
+        check_content_type(
+            &response,
+            ctx.pledge_info.supported_voucher_type.as_content_type(),
+        )?;
 
-        if let Some(content_type) = response.headers().get(CONTENT_TYPE) {
-            if content_type != ctx.pledge_info.supported_voucher_type.as_content_type() {
-                return Err(ServerError::BadResponse(
-                    "Wrong content type in response".to_string(),
-                ));
-            }
-        }
-
-        let response_data = response.bytes().await?;
+        let response_data = common::util::read_body(response).await?;
 
         std::result::Result::Ok(response_data.to_vec())
     }
@@ -105,21 +124,12 @@ impl PledgeCommunicator for HTTPCommunicator {
             ));
         }
 
-        if response.headers().get(CONTENT_TYPE).is_none() {
-            return Err(ServerError::BadResponse(
-                "No content type in response".to_string(),
-            ));
-        }
+        check_content_type(
+            &response,
+            ctx.pledge_info.supported_token_type.as_content_type(),
+        )?;
 
-        if let Some(content_type) = response.headers().get(CONTENT_TYPE) {
-            if content_type != ctx.pledge_info.supported_token_type.as_content_type() {
-                return Err(ServerError::BadResponse(
-                    "Wrong content type in response".to_string(),
-                ));
-            }
-        }
-
-        let response_data = response.bytes().await?;
+        let response_data = common::util::read_body(response).await?;
 
         std::result::Result::Ok(response_data.to_vec())
     }
@@ -159,25 +169,16 @@ impl PledgeCommunicator for HTTPCommunicator {
         if !response.status().is_success() {
             return Err(ServerError::BadResponse(format!(
                 "Sending Voucher to pledge failed - Status: {}",
-                response.status().to_string()
+                response.status()
             )));
         }
 
-        if response.headers().get(CONTENT_TYPE).is_none() {
-            return Err(ServerError::BadResponse(
-                "No content type in response".to_string(),
-            ));
-        }
+        check_content_type(
+            &response,
+            ctx.pledge_info.supported_token_type.as_content_type(),
+        )?;
 
-        if let Some(content_type) = response.headers().get(CONTENT_TYPE) {
-            if content_type != ctx.pledge_info.supported_token_type.as_content_type() {
-                return Err(ServerError::BadResponse(
-                    "Wrong content type in response".to_string(),
-                ));
-            }
-        }
-
-        let response_data = response.bytes().await?;
+        let response_data = common::util::read_body(response).await?;
 
         std::result::Result::Ok(response_data.to_vec())
     }
@@ -200,12 +201,9 @@ impl PledgeCommunicator for HTTPCommunicator {
         let response = self
             .client
             .post(url)
+            // Section 7.7 sets no Accept: the response carries no artifact.
             .header(
                 CONTENT_TYPE,
-                ctx.pledge_info.supported_token_type.as_content_type(),
-            )
-            .header(
-                ACCEPT,
                 ctx.pledge_info.supported_token_type.as_content_type(),
             )
             .body(cacerts)
@@ -245,7 +243,7 @@ impl PledgeCommunicator for HTTPCommunicator {
         let response = self
             .client
             .post(url)
-            .header(CONTENT_TYPE, PKCS7)
+            .header(CONTENT_TYPE, PKCS7_CERTS_ONLY)
             .header(
                 ACCEPT,
                 ctx.pledge_info.supported_token_type.as_content_type(),
@@ -262,7 +260,7 @@ impl PledgeCommunicator for HTTPCommunicator {
             ));
         }
 
-        let response_body = response.bytes().await?;
+        let response_body = common::util::read_body(response).await?;
 
         std::result::Result::Ok(response_body.to_vec())
     }
@@ -289,15 +287,12 @@ impl PledgeCommunicator for HTTPCommunicator {
 
         event!(tracing::Level::INFO, "Received response");
 
-        if !response.status().is_success() {
-            return Err(ServerError::BadResponse(
-                "Sending data interchange format negotiation request to pledge failed".to_string(),
-            ));
-        }
+        not_found_or(&response, "data interchange format (/dif)")?;
 
-        let response_body = response.text().await?;
+        let response_body = String::from_utf8(common::util::read_body(response).await?)
+            .map_err(|_| ServerError::BadResponse("Response is no text".to_string()))?;
 
-        std::result::Result::Ok(response_body.to_string())
+        std::result::Result::Ok(response_body)
     }
 
     #[tracing::instrument(skip(self, pledge, format))]
@@ -323,14 +318,9 @@ impl PledgeCommunicator for HTTPCommunicator {
 
         event!(tracing::Level::INFO, "Received response");
 
-        if !response.status().is_success() {
-            return Err(ServerError::BadResponse(format!(
-                "Sending pledge info request to pledge failed, reason: {}",
-                response.status().to_string()
-            )));
-        }
+        not_found_or(&response, "pledge info (/pi)")?;
 
-        let response_body = response.bytes().await?;
+        let response_body = common::util::read_body(response).await?;
 
         std::result::Result::Ok(response_body.to_vec())
     }

@@ -1,4 +1,4 @@
-use crate::{algorithm::Algorithm, header::HeaderSet};
+use crate::algorithm::Algorithm;
 
 pub trait SigningContext {
     fn set_skid(&mut self, skid: Option<String>) -> &mut Self;
@@ -47,5 +47,11 @@ impl BasicSigningContext {
             skid: None,
             algorithm,
         }
+    }
+}
+
+impl Default for BasicSigningContext {
+    fn default() -> Self {
+        Self::new()
     }
 }

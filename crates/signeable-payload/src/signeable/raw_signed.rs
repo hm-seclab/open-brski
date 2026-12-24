@@ -1,5 +1,4 @@
 use core::fmt::Debug;
-use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -9,9 +8,7 @@ use super::{
     signed::Signed,
     signer_verifyer::{SignatureAdder, SignerVerifyer},
     signing_context::BasicSigningContext,
-    verified::Verified,
     verifyable::Verifyable,
-    verifying_context::BasicVeryingContext,
 };
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -65,6 +62,12 @@ impl<T> RawSigned<T> {
 
     pub fn data(&self) -> Vec<u8> {
         self.data.clone()
+    }
+
+    /// Passes the data on unchanged; `header` only describes it. Set the media type with
+    /// [`Signed::with_content_type`].
+    pub fn into_signed(self, header: HeaderSet) -> Signed<T> {
+        Signed::new(self.data, header)
     }
 
     pub fn add_signature(

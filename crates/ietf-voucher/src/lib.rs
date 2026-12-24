@@ -1,6 +1,6 @@
-#![feature(cfg_eval)]
 pub mod artifact;
 pub mod assertion;
+pub mod binary;
 ///
 /// # Voucher
 ///
@@ -22,6 +22,7 @@ pub mod verified;
 
 pub mod agent_signed_data;
 
+mod sid;
 mod util;
 pub use util::pki;
 

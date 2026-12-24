@@ -1,0 +1,28 @@
+[package]
+name = "rust_lib_flutter_app"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "staticlib"]
+[features]
+default = ["openssl/vendored", "ietf-voucher/openssl", "registrar-agent/openssl"]
+
+[dependencies]
+flutter_rust_bridge = { version = "=2.0.0", features = ["default", "backtrace"] }
+ietf-voucher = { path = "../../crates/ietf-voucher" }
+registrar-agent = { path = "../../crates/registrar-agent"}
+brski-prm-artifacts = { path = "../../crates/brski-prm-artifacts"}
+cli = { path = "../../crates/cli" }
+openssl = { version = "0.10.64", features = ["vendored"]}
+async-trait = "0.1.80"
+common = { path = "../../crates/common" }
+dyn-clone = "1.0.17"
+consts = { path = "../../crates/consts" }
+opentelemetry_sdk = "0.23.0"
+opentelemetry = "0.23.0"
+opentelemetry-stdout = "0.4.0"
+tracing-opentelemetry = "0.24.0"
+tracing = "0.1.40"
+tracing-subscriber = { version = "0.3.18", features = ["env-filter"]}
+anyhow = "1.0"

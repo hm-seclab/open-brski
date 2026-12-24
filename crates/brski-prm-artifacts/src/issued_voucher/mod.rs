@@ -1,14 +1,7 @@
-use crate::{
-    error::BRSKIPRMError,
-    token_type::{self, VoucherTokenType},
-};
+use crate::{error::BRSKIPRMError, token_type::VoucherTokenType};
 
 use ietf_voucher::{artifact::VoucherArtifact, pki::X509};
-use signeable_payload::{
-    algorithm::Algorithm,
-    signeable::{signed::Signed, unsigned::Unsigned},
-};
-use tracing::info;
+use signeable_payload::{algorithm::Algorithm, signeable::unsigned::Unsigned};
 
 #[derive(Debug, Clone)]
 pub struct IssuedVoucher {
@@ -44,12 +37,24 @@ impl TryFrom<IssuedVoucher> for Unsigned<VoucherArtifact> {
         }
 
         let mut header_set = signeable_payload::header::HeaderSet::new();
-        header_set.set_x509_certificate_chain(&value.masa_sign_certs, true);
+        match value.signature_type {
+            VoucherTokenType::JWS => {
+                header_set.set_x509_certificate_chain(&value.masa_sign_certs, true)
+            }
+            // draft-ietf-anima-constrained-voucher-32 section 9.2.3: the pledge here stores only
+            // the vendor trust anchor, not the MASA key, so the MASA chain goes into a protected
+            // x5bag. That also gives the registrar the complete chain; an unprotected copy is not
+            // allowed next to it (RFC 9052 section 3: a label occurs in one bucket only).
+            VoucherTokenType::COSE => {
+                header_set.set_x509_certificate_bag(&value.masa_sign_certs, true)
+            }
+        }
         header_set.set_algorithm(Algorithm::ES256.to_string(), true);
-        header_set.set_token_type(value.signature_type.as_token_type(), false);
-        header_set.set_content_type(value.signature_type.as_content_type(), false);
+        // draft-ietf-anima-jws-voucher section 3.2: typ belongs in the protected header.
+        header_set.set_token_type(value.signature_type.as_token_type(), true);
 
-        Ok(Unsigned::new(value.payload, header_set))
+        Ok(Unsigned::new(value.payload, header_set)
+            .with_content_type(value.signature_type.as_content_type()))
     }
 }
 

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "status": true,
+  "reason": "Pledge processed enrollment exchange successfully.",
+  "reason-context": {
+    "pbs-details": "enroll-success"
+  }
+}
